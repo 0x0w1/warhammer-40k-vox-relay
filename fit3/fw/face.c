@@ -295,8 +295,8 @@ static int read_group(Face *s, NoticeGroup *group) {
     return added;
 }
 
-static void scan_notices(Face *s, int announce) {
-    if (!s->rec) return;
+static int scan_notices(Face *s, int announce) {
+    if (!s->rec) return 0;
     int added = 0;
     u8 groups = 0;
     for (NoticeGroup *g = s->groups; g; g = g->next) g->active = 0;
@@ -325,6 +325,7 @@ static void scan_notices(Face *s, int announce) {
         if (announce) fx_start(s, 'n', FX_NOTE, FX_NOTE_MS);
     }
     s->last_scan = s->now;
+    return added;
 }
 
 /* ================= drawing ================= */

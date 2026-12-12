@@ -330,6 +330,11 @@ def main(argv):
     lcd(3); run(20)
     check(not requests and by_text("가족: 잘 자"), "wake message appears in VOX without opening the icon popup")
     check(len(pulses) == prior_pulses, "live and wake delivery do not repeat the system haptic")
+    e.call(target, *popup)
+    check(requests == [popup], "unreadable new message retains the stock popup")
+    inbox[group_id].append((780, "LATE", "MESSAGE"))
+    run(110)
+    check(by_text("LATE: MESSAGE"), "delayed inbox write is picked up on the next scan")
     for args in ((5, 0x91, 123, 0, 16, 16, 1), (5, 0x19, 456, 0, 16, 16, 1)):
         e.call(target, *args)
         check(requests[-1:] == [args], "other alert is forwarded with all seven arguments")

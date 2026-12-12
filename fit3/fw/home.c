@@ -86,13 +86,15 @@ u32 message_popup(u32 op, u32 id, u32 arg, u32 anim, u32 enter, u32 leave, u32 d
         if (h && h->vox) {
             Face *s = h->vox;
             s->now = lv_tick_get();
-            s->mode = 0;
-            show_mode(s);
-            scan_notices(s, 0);
-            s->fx_n = 0;
-            show(s->fx, 0);
-            render(s);
-            return 0;
+            /* The popup may arrive before the new inbox record is readable. */
+            if (scan_notices(s, 0)) {
+                s->mode = 0;
+                show_mode(s);
+                s->fx_n = 0;
+                show(s->fx, 0);
+                render(s);
+                return 0;
+            }
         }
     }
     return F(0x2c225198, u32, (u32,u32,u32,u32,u32,u32,u32))(op,id,arg,anim,enter,leave,defer);
