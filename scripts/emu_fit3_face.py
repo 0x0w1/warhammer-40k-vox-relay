@@ -5,7 +5,7 @@ own LVGL) and checks what it draws:
   - the boot animation: its frames are read from /nand/system/image in order and the screen shows one pixel for pixel
   - the helmet keeps turning (16 frames per 2 seconds) and daily steps and battery update
   - the dossier: helmet title, the date in the Korean form (system language 28), the time, the battery
-  - a Hangul notification: the incoming-transmission animation, the log rows wrapped between words, every Hangul character of both lines found on screen pixel for
+  - a Hangul notification: text-only delivery, the log rows wrapped between words, every Hangul character of both lines found on screen pixel for
     pixel (Fusion Pixel 12px Monospaced KR at native size, fit3/fw/fonts.h) in the colour of its line
   - a tap on the time switches to 12 h (AM/PM); another language gives "Dec. 10. 2026"; the CHRONO and TALLY modes
 Writes pictures of the screen into outdir.
@@ -223,13 +223,8 @@ def main(argv):
     health(72, 1002, 38); run(18)
     check(not pulses, "startup text and existing inbox are silent")
     inbox[group_id].append((777, TITLE, TEXT)); n0 = len(opened)
-    for _ in range(90):                                                          # past the 5 s scan
-        run()
-        if any(n.startswith("dw_n0") for n in opened[n0:]): break
-    run(1); frame_check("dw_n0", "transmission")
-    run(140)
-    seq = list(dict.fromkeys(n for n in opened[n0:] if n.startswith("dw_n0")))
-    check(seq == [gen_fit3_fx.name("n", 0, i) for i in range(gen_fit3_fx.FX_NOTE)], "transmission animation: %d frames in order" % len(seq))
+    run(200)
+    check(not any(n.startswith("dw_n") for n in opened[n0:]), "default delivery types directly in VOX")
     redraw(); s.png(os.path.join(out, "notification.png"), 2)
     L = set(labels().values())
     for t in LINES: check(t in L, "log row %r (rows: %r)" % (t, [x for x in L if "엄마" in x or "뷁" in x]))
@@ -321,7 +316,7 @@ def main(argv):
     lcd(3); run(40)
     check(all(by_text(t) for t in ("A: ONE", "A: TWO", "B: THREE")),
           "wake drains grouped messages with shared sequence IDs from two real group IDs")
-    check(any(n.startswith("dw_n") for n in opened[before:]), "wake announces pending notifications")
+    check(not any(n.startswith("dw_n") for n in opened[before:]), "wake shows pending text without a transmission overlay")
     before = len(opened)
     lcd(3); run(22)
     check(not any(n.startswith("dw_n") for n in opened[before:]), "unchanged inbox is not replayed on wake")
@@ -359,10 +354,23 @@ def main(argv):
     check(not requests and by_text("가족: 잘 자"), "wake message appears in VOX without opening the icon popup")
     check(len(pulses) == prior_pulses, "live and wake delivery do not repeat the system haptic")
     e.call(target, *popup)
-    check(requests == [popup], "unreadable new message retains the stock popup")
+    check(not requests, "late or repeated popup cannot cover a message already in VOX")
+    reset_home()
+    e.call(target, *popup)
+    check(not requests and visible(by_text("VOX")) and not visible(dashboard[0]),
+          "popup before inbox publication opens the terminal")
     inbox[group_id].append((780, "LATE", "MESSAGE"))
     run(110)
     check(by_text("LATE: MESSAGE"), "delayed inbox write is picked up on the next scan")
+    click(menu_key("HIDE APP POPUPS: ON")); lcd(0)
+    inbox[group_id].append((781, "APP", "POPUP"))
+    e.call(target, *popup)
+    check(requests == [popup], "turning hiding off forwards the stock message popup")
+    lcd(0); run(30)
+    check(by_text("APP: POPUP"), "forwarded notification remains in VOX history")
+    click(menu_key("HIDE APP POPUPS: OFF")); lcd(0)
+    e.call(target, *popup)
+    check(requests == [popup], "re-enabling hiding blocks the next request")
     for args in ((5, 0x91, 123, 0, 16, 16, 1), (5, 0x19, 456, 0, 16, 16, 1)):
         e.call(target, *args)
         check(requests[-1:] == [args], "other alert is forwarded with all seven arguments")

@@ -83,17 +83,19 @@ __attribute__((section(".text.hook.message_popup")))
 u32 message_popup(u32 op, u32 id, u32 arg, u32 anim, u32 enter, u32 leave, u32 defer) {
     if (op == 5 && id == 0x19 && arg == 0x20116154u && !is_stock(BOOT_HOME_STOCK)) {
         Home *h = home_get();
-        if (h && h->vox) {
+        if (h && h->vox && h->vox->rec) {
             Face *s = h->vox;
             s->now = lv_tick_get();
-            /* The popup may arrive before the new inbox record is readable. */
-            if (scan_notices(s, 0)) {
+            /* A poll can consume the record before this request, or the inbox
+             * can publish it later. Popup visibility is a user preference. */
+            int added = scan_notices(s, 0);
+            if (added || !s->show_popup) {
                 enter_vox(s);
                 s->fx_n = 0;
                 show(s->fx, 0);
                 render(s);
-                return 0;
             }
+            if (!s->show_popup) return 0;
         }
     }
     return F(0x2c225198, u32, (u32,u32,u32,u32,u32,u32,u32))(op,id,arg,anim,enter,leave,defer);
@@ -211,9 +213,9 @@ static const WinName MN_NAMES[] = {
     { 0x1d, "TIMER" }, { 0x90, "ALARM" }, { 0x4d, "STOPWATCH" }, { 0x2b, "WORLD CLOCK" }, { 0x47, "CAMERA" }, { 0x8c, "CALCULATOR" },
 };
 typedef struct {
-    u32 magic; lv_obj_t *scr, *list, *row[MN_ROWS], *b_face, *l_face, *b_menu, *l_menu, *b_theme, *l_theme, *b_clock, *l_clock, *b_screen, *l_screen, *note;
+    u32 magic; lv_obj_t *scr, *list, *row[MN_ROWS], *b_face, *l_face, *b_menu, *l_menu, *b_theme, *l_theme, *b_clock, *l_clock, *b_screen, *l_screen, *b_popup, *l_popup, *note;
     lv_obj_t *title, *rule, *section;
-    struct { lv_obj_t *box, *label; } key[MN_ROWS + 5];
+    struct { lv_obj_t *box, *label; } key[MN_ROWS + 6];
     i16 win[MN_ROWS]; u8 nrow, nkeys, busy; Cfg cfg; SaveFile face;
 } Menu;
 
@@ -258,6 +260,7 @@ static void menu_labels(Menu *m) {
     lv_label_set_text(m->l_menu, m->cfg.menu_stock ? "MENU: STOCK" : "MENU: RITES");
     char b[32]; put(put(b, "HELMET: "), HELMET_NAME[m->face.theme]); lv_label_set_text(m->l_theme, b);
     lv_label_set_text(m->l_clock, m->face.clock12 ? "CLOCK: 12H" : "CLOCK: 24H");
+    lv_label_set_text(m->l_popup, m->face.show_popup ? "HIDE APP POPUPS: OFF" : "HIDE APP POPUPS: ON");
     lv_label_set_text(m->l_screen, m->face.keep_on ? "SCREEN: ON" : "SCREEN: AUTO");
 }
 /* the watch face's settings: the helmet, the 12 h clock, the screen kept on. The face reads them when it is shown again. */
@@ -267,6 +270,7 @@ static void on_face_cfg(lv_event_t *e) {
     SaveFile f; face_cfg_load(&f);                                 /* the face may have changed the tally or the clock since */
     if (t == m->b_theme) f.theme = (u8)((f.theme + 1) % THEMES);
     else if (t == m->b_clock) f.clock12 ^= 1;
+    else if (t == m->b_popup) f.show_popup ^= 1;
     else if (t == m->b_screen) f.keep_on ^= 1;
     else return;
     blob_save(SAVE_PATH, &f, sizeof f); m->face = f; if (t == m->b_theme) menu_colors(m); motor_once(1, 1); menu_labels(m);
@@ -315,6 +319,7 @@ static lv_obj_t *menu_build(const Cfg *cfg) {
     m->b_theme = mn_key(m, y, &m->l_theme, on_face_cfg); y += MN_ROW_H + MN_GAP;
     m->b_clock = mn_key(m, y, &m->l_clock, on_face_cfg); y += MN_ROW_H + MN_GAP;
     m->b_screen = mn_key(m, y, &m->l_screen, on_face_cfg); y += MN_ROW_H + MN_GAP;
+    m->b_popup = mn_key(m, y, &m->l_popup, on_face_cfg); y += MN_ROW_H + MN_GAP;
     m->b_face = mn_key(m, y, &m->l_face, on_cfg); y += MN_ROW_H + MN_GAP;
     m->b_menu = mn_key(m, y, &m->l_menu, on_cfg); y += MN_ROW_H + MN_GAP;
     m->note = mk_text(l, 12, y, SCREEN_W - 24, FT_LOG, WHITE_INK, ALIGN_LEFT, cfg->safe ? "SAFE MODE TRIPPED" : "");

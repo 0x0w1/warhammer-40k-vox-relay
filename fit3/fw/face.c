@@ -227,10 +227,10 @@ typedef struct NoticeGroup {
     u32 id, keys[TX_QUEUE];
     u8 n, active;
 } NoticeGroup;
-typedef struct { u32 magic; u8 theme, clock12, keep_on, pad; u32 tally; } SaveFile;
+typedef struct { u32 magic; u8 theme, clock12, keep_on, show_popup; u32 tally; } SaveFile;
 typedef struct {
     u32 magic;
-    u8 theme, clock12, keep_on, mode;
+    u8 theme, clock12, keep_on, mode, show_popup;
     u32 tally;
     Line hist[LOG_HISTORY]; u8 hist_n, hist_next, scroll_back; LineQ q; Line cur; u32 cur_len; u8 typing, ch_run, ch_preset, dirty;
     u32 ch_ms, ch_ref, now, last_scan, dirty_t;
@@ -261,10 +261,10 @@ static char *put2(char *p, u32 v) { return putn(p, v % 100u, 2); }
 
 static void settings_load(Face *s) {
     SaveFile f;
-    if (blob_load(SAVE_PATH, &f, sizeof f) && f.magic == SAVE_MAGIC && f.theme < THEMES) { s->theme = f.theme; s->clock12 = f.clock12 & 1; s->keep_on = f.keep_on & 1; s->tally = f.tally; }
+    if (blob_load(SAVE_PATH, &f, sizeof f) && f.magic == SAVE_MAGIC && f.theme < THEMES) { s->theme = f.theme; s->clock12 = f.clock12 & 1; s->keep_on = f.keep_on & 1; s->show_popup = f.show_popup & 1; s->tally = f.tally; }
 }
 static void settings_save(Face *s) {
-    SaveFile f = { SAVE_MAGIC, s->theme, s->clock12, s->keep_on, 0, s->tally };
+    SaveFile f = { SAVE_MAGIC, s->theme, s->clock12, s->keep_on, s->show_popup, s->tally };
     blob_save(SAVE_PATH, &f, sizeof f); s->dirty = 0;
 }
 
@@ -368,7 +368,11 @@ static int scan_notices(Face *s, int announce) {
     if (added) {
         i32 rt[12]; fill8(rt, 0, sizeof rt); rtc_get_time(rt);
         put2(put(put2(s->vox_hm, (u32)rt[3]), ":"), (u32)rt[2]);
-        if (announce) { enter_vox(s); fx_start(s, 'n', FX_NOTE, FX_NOTE_MS); }
+        if (announce) {
+            enter_vox(s);
+            if (s->show_popup) fx_start(s, 'n', FX_NOTE, FX_NOTE_MS);
+            else { s->fx_n = 0; show(s->fx, 0); }
+        }
     }
     s->last_scan = s->now;
     return added;
