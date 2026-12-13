@@ -25,13 +25,13 @@ TIMER_HANDLER, INVALIDATE = 0x2c28a46c, 0x2c2782a8
 SYS_LANG = 0x200fafe0
 ACC0, FG0 = 0xf77c, 0x9cf4                                         # newest and older notification ink
 TITLE, TEXT = "엄마", "밥 먹었니? 똠얌꿍 뷁 ㅋㅋ ok"                   # 똠 and 뷁 are not in KS X 1001: only a font with all 11,172 syllables has them
-LINES = ["엄마: 밥 먹었니?", "똠얌꿍 뷁 ㅋㅋ OK"]                       # fit3/fw/text.h: 228 px a row, Latin 14 px, Hangul 24 px; 똠얌꿍 goes whole to the next row
+LINES = ["엄마: 밥 먹었니? 똠얌꿍 뷁", "ㅋㅋ OK"]
 
 
 def sh(*a): return subprocess.run(a, check=True, capture_output=True, text=True).stdout
 
 
-def find(fb, mask, color, W=256, y0=268, y1=386):
+def find(fb, mask, color, W=256, y0=47, y1=392):
     """(x, y) where the screen shows exactly `mask` in `color` (and nothing of that colour around it in the box), or None"""
     px = lambda x, y: fb[(y * W + x) * 2] | fb[(y * W + x) * 2 + 1] << 8
     h, w = len(mask), len(mask[0]); on = [(x, y) for y in range(h) for x in range(w) if mask[y][x]]; x0, yy0 = on[0]
@@ -68,7 +68,7 @@ def main(argv):
     HG = gen_fit3_hangul.build(gen_fit3_hangul.render(gen_fit3_fonts.FUSION))
     def mask(cp):
         rows = gen_fit3_hangul.decode(HG, cp)
-        return [[(rows[y] >> (11 - x)) & 1 for x in range(12)] for y in range(11)]
+        return [[(rows[y * 4 // 5] >> (11 - x * 4 // 5)) & 1 for x in range(15)] for y in range(14)]
     work = tempfile.mkdtemp(prefix="dw_emu_"); os.makedirs(out, exist_ok=True)
     pkg = argv[2] if len(argv) > 2 else os.path.join(work, "fw.bin")
     if len(argv) < 3:
@@ -183,16 +183,26 @@ def main(argv):
     check(angles == [(angles[0]+i) % HELM_FRAMES for i in range(33)],
           "two continuous 16-frame turns in 4000 ms")
     L = set(labels().values())
-    for t in ("74", "38", "2026. 12. 10", "21:15:30", "87%", "4,321", "APP: READY"): check(t in L, "label %r" % t)
+    for t in ("74", "38", "2026. 12. 10", "21:15", ":30", "87%", "4,321", "3.2", "\ue003 추정 거리", "CLOCK"): check(t in L, "label %r" % t)
     redraw(); s.png(os.path.join(out, "face.png"), 2)
 
     e.w32(daily_steps_addr, 9090); run(18)
     check(e.call(0x2c0c8d78) == 59090 and by_text("9,090"), "synced history is excluded from daily steps")
     state.update(battery=100, steps=0); e.w32(daily_steps_addr, 0); run(18)
-    check(by_text("100%") and by_text("0"), "battery update and daily step reset")
+    check(by_text("100%") and by_text("0") and by_text("0.0"), "battery update and daily step reset")
+    def battery_aligned(percent):
+        redraw()
+        x = 246 - 12 * len(str(percent) + "%") - 5 - 22
+        pixel = lambda x, y: struct.unpack_from("<H", s.fb, 2 * (256*y + x))[0]
+        check(by_text(str(percent) + "%") and pixel(x, 7) == 0x74ff and pixel(x+21, 12) == 0x74ff,
+              "battery body and terminal align with %d%%" % percent)
+        s.png(os.path.join(out, "battery-%d.png" % percent), 1)
+    battery_aligned(100)
+    state["battery"] = 9; run(18); battery_aligned(9)
     state.update(battery=36, steps=12345); e.w32(daily_steps_addr, 12345); run(18)
     check(by_text("36%") and by_text("12,345"), "live step and battery updates")
 
+    battery_aligned(36)
     state["battery"] = float("nan"); health(0, 0, 0); run(18)
     check(list(labels().values()).count("--") == 3, "missing HR, stress and battery stay unavailable")
     # The stock last-HR getter reads this 12-byte health-service record.
@@ -209,7 +219,7 @@ def main(argv):
     last_heart(1234, 76)
     state["battery"] = 36
     health(83, 1001, 0); e.w32(daily_steps_addr, 99999); run(18)
-    check(by_text("83") and by_text("0") and by_text("99,999"), "live HR, valid zero stress and five-digit daily steps")
+    check(by_text("83") and by_text("0") and by_text("99,999") and by_text("75.0"), "live HR, valid zero stress and five-digit daily steps")
     health(72, 1002, 38); run(18)
     check(not pulses, "startup text and existing inbox are silent")
     inbox[group_id].append((777, TITLE, TEXT)); n0 = len(opened)
@@ -223,7 +233,8 @@ def main(argv):
     redraw(); s.png(os.path.join(out, "notification.png"), 2)
     L = set(labels().values())
     for t in LINES: check(t in L, "log row %r (rows: %r)" % (t, [x for x in L if "엄마" in x or "뷁" in x]))
-    check("21:15" in L, "the log header has the time of the notification")
+    check(any(t == "21:15" and not (e.u32(o + 0x24) & 1) for o, t in labels().items()),
+          "visible log header has the time of the notification")
     for line, color in ((LINES[0], FG0), (LINES[1], ACC0)):                       # the first line is now the older one (FG), the second the newest (ACC)
         for ch in line:
             if not gen_fit3_hangul.S0 <= ord(ch) < gen_fit3_hangul.S0 + 11172: continue
@@ -231,22 +242,38 @@ def main(argv):
             check(at, "%s (U+%04X) drawn pixel for pixel in %#06x%s" % (ch, ord(ch), color, " at %d,%d" % at if at else ""))
 
     check(not pulses, "multi-line Korean notification adds no motor pulses while typing")
-    click(by_text("21:15:30")); run(2)
+    def visible(o): return o and not (e.u32(o + 0x24) & 1)
+    def reset_home():
+        e.call(0x2c1dc4b4, 0, 0, 0, 0)
+        e.call(0x2c1dc4b4, 1, 6, 0, 0)
+        run(30)
+    dashboard = [by_text(t) for t in ("21:15", "72", "38", "99,999", "36%")]
+    dashboard += [o for o in walk(scr) if e.u32(o) == A["img_class"]
+                  and "/dw_h" in e.cstr(e.call(0x2c29109c, o))]
+    check(len(dashboard) == 6 and all(o and not visible(o) for o in dashboard),
+          "full-screen terminal hides time, helmet, health and battery")
+    click(by_text("VOX"))
+    e.call(0x2c1dc4b4, 0, 2, 0, 0)
+    e.call(0x2c1dc4b4, 0, 3, 0, 0)
+    check(visible(by_text(LINES[0])) and not visible(dashboard[0]), "terminal stays open after tap and LCD wake")
+    reset_home()
+    check(all(visible(o) for o in dashboard) and not by_text(LINES[0]), "reset clears messages and restores dashboard")
+    click(by_text("21:15")); run(2)
     check(pulses == [(1, 1)], "clock tap retains one haptic pulse respecting user settings")
     L = set(labels().values())
-    check("PM" in L and "09:15:30" in L, "clock tap changes 21:15:30 to 09:15:30 PM")
+    check("PM" in L and "09:15" in L, "clock tap changes 21:15:30 to 09:15:30 PM")
     e.write(SYS_LANG, bytes([7])); run(2)                                       # language_en_rUS
     check("Dec. 10. 2026" in set(labels().values()), "another system language: Dec. 10. 2026")
     redraw(); s.png(os.path.join(out, "face-en-12h.png"), 2)
-    mode_title = by_text("VOX")
+    mode_title = by_text("CLOCK")
     click(mode_title); run(2)
-    check(by_text("CHRONO") and by_text("STOPWATCH") and by_text("GO"), "VOX title opens CHRONO")
+    check(by_text("CHRONO") and by_text("STOPWATCH") and by_text("GO"), "CLOCK title opens CHRONO")
     redraw(); s.png(os.path.join(out, "chrono.png"), 2)
     click(mode_title); run(2)
     check(by_text("TALLY") and by_text("0000") and by_text("+1"), "CHRONO title opens TALLY")
     for hour, period in ((0, "AM"), (12, "PM")):
         state["hour"] = hour; run(2)
-        check(by_text("12:15:30") and by_text(period), "midnight/noon: 12:15:30 " + period)
+        check(by_text("12:15") and by_text(period), "midnight/noon: 12:15:30 " + period)
     state["hour"] = 21
     # Click the actual RITES controls and deliver the home window's entered event.
     # Keep the watch face active on our emulated display for framebuffer checks.
@@ -272,18 +299,18 @@ def main(argv):
         s.show(scr)
         e.call(0x2c1dc4b4, 0, 0, 0, 0, max_insns=400_000_000)
         run(34); redraw()
-        check(helmet_is(index) and by_text("09:15:30") and by_text("PM") and
+        check(helmet_is(index) and by_text("09:15") and by_text("PM") and
               by_text("Dec. 10. 2026"), "return from RITES: " + helmets[index])
         frame = open(os.path.join(files, next(n for n in reversed(opened) if n.startswith("dw_h%d" % index))), "rb").read()
         header, = struct.unpack_from("<I", frame)
         width, height = (header >> 10) & 2047, header >> 21
-        x, y = (256-width)//2, 97-height//2
+        x, y = (256-width)//2, 126-height//2
         region = b"".join(s.fb[2*((y+j)*256+x):2*((y+j)*256+x+width)] for j in range(height))
         check(region == rgb565(frame), "rotating helmet at design coordinates: " + helmets[index])
         s.png(os.path.join(out, "layout-%d.png" % index), 1)
     click(menu_key("CLOCK: 12H"))
     e.call(0x2c1dc4b4, 0, 0, 0, 0, max_insns=400_000_000); run(2)
-    check(by_text("21:15:30") and not by_text("PM") and helmet_is(5), "RITES clock toggle retains helmet")
+    check(by_text("21:15") and not by_text("PM") and helmet_is(5), "RITES clock toggle retains helmet")
     check("dw_hg.bin" in opened, "the Hangul tables were read from /nand/system/image/dw_hg.bin")
     def lcd(kind):
         e.call(0x2c1dc4b4, 0, kind, 0, 0, max_insns=400_000_000)
@@ -308,6 +335,7 @@ def main(argv):
     e.hook(0x2c224d90, lambda em: 2)
     event = e.alloc(8)
     e.write(event, struct.pack("<II", 0x23, 123))
+    reset_home()
     click(mode_title); click(mode_title)
     prior_pulses = len(pulses)
     inbox[group_id].append((778, "민지", "도착했어"))
@@ -344,6 +372,7 @@ def main(argv):
     def advance(ms):
         s.tick += ms
         e.call(TIMER_HANDLER, max_insns=4_000_000_000)
+    reset_home()
     check(e.u32(helmet + 0x24) & 2, "rotating helmet accepts touch")
     touch(1); advance(4999)
     check(helmet_is(5), "helmet stays at 4999 ms")
@@ -371,19 +400,20 @@ def main(argv):
         e.call(A["event_send"], scr, 12, 0)
     def tap_helmet():
         touch(1); advance(60); touch(8)
-    inbox[group_id].extend((800 + i, "L", str(i)) for i in range(6))
-    lcd(3); run(70)
-    check(by_text("L: 5") and not by_text("L: 0"), "live view follows the newest output")
+    for start in (0, 6, 12):
+        inbox[group_id].extend((800 + i, "L", str(i)) for i in range(start, start + 6))
+        lcd(3); run(70)
+    check(by_text("L: 17") and not by_text("L: 0"), "live view follows the newest output")
     swipe(8)
-    check(by_text("L: 0") and not by_text("L: 5"), "swipe down shows earlier output")
-    inbox[group_id].append((806, "L", "6")); lcd(3); run(20)
+    check(by_text("L: 0") and not by_text("L: 17"), "swipe down shows earlier output")
+    inbox[group_id].append((818, "L", "18")); lcd(3); run(20)
     check(by_text("L: 0"), "new output preserves the reading position")
     swipe(4); swipe(4)
-    check(by_text("L: 6") and not navigation, "swipe up returns to live output without navigation")
+    check(by_text("L: 18") and not navigation, "swipe up returns to live output without navigation")
     tap_helmet(); tap_helmet()
-    check(by_text("L: 6"), "two quick helmet taps preserve the log")
+    check(by_text("L: 18"), "two quick helmet taps preserve the log")
     tap_helmet()
-    check(by_text("L: 6") and helmet_is(1), "three quick helmet taps preserve the log and helmet")
+    check(by_text("L: 18") and helmet_is(1), "three quick helmet taps preserve the log and helmet")
     inbox[group_id].append((807, "L", "NEW")); lcd(3); run(25)
     check(by_text("L: NEW"), "new messages still arrive after helmet taps")
     def key_policy(): return e.call(0x2c1dc4b4, 0, 8, 0, 0)

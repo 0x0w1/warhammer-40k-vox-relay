@@ -8,17 +8,17 @@ This is an unofficial fan project for personal sideloading. Warhammer 40,000 and
 
 ## Galaxy Fit3 watch faces
 
-Firmware v0.14.3 targets the Galaxy Fit3 `SM-R390` running Samsung firmware `R390XXU0AZA3`. [Firmware download and release notes](https://github.com/0x0w1/warhammer-40k-vox-relay/releases/tag/v0.14.3) / [Installation guide in Korean](fit3/fw/README.md#빌드와-설치)
+Firmware v0.15.0 targets the Galaxy Fit3 `SM-R390` running Samsung firmware `R390XXU0AZA3`. [Firmware download and release notes](https://github.com/0x0w1/warhammer-40k-vox-relay/releases/tag/v0.15.0) / [Installation guide in Korean](fit3/fw/README.md#빌드와-설치)
 
 Each helmet turns once every two seconds in 16 frames. The outline and side marks stay still. The preview below uses emulator captures.
 
 ![Assault, Vanguard, Heavy, Grey Knight, Steel Chaos and Skull watch faces](fit3/fw/media/watch-faces.gif)
 
-- The top row shows current heart rate, steps taken today, the last recorded stress score and battery percentage, in that order. Readings refresh once a second while the screen is on. When live heart rate is unavailable, a reading such as `~76` shows the last recorded bpm. A missing measurement appears as `--`.
-- Hold the helmet for five seconds to switch to the next one. Tap the time to switch between 12-hour and 24-hour display.
-- The VOX terminal shows six lines. Swipe vertically to scroll. Tap its title to cycle through VOX, CHRONO and TALLY.
+- The header shows the date and battery level. The clock and health readings use JetBrains Mono with smooth edges. Hours and minutes appear below the helmet, with smaller seconds. Tap the time to switch between 12-hour and 24-hour display. Hold the helmet for five seconds to change theme.
+- The dashboard refreshes today's steps, heart rate, stress and estimated walking distance every second. Distance uses 0.75 m per step, rounded to 0.1 km. A heart rate prefixed with `~` is the last recorded reading.
+- Incoming messages open full-screen VOX. Swipe down for older lines or up for newer ones. The terminal shows up to 15 lines and retains the last 32. A short side-button press while the home screen is awake clears the log and returns to the clock.
 
-Version 0.14.3 passed 33 unit tests and 96 emulator checks. Installation and comparison with sensor readings on a physical Fit3 are still unverified for this version.
+The firmware was tested in the Fit3 emulator. Physical installation and sensor comparisons are pending for v0.15.0.
 
 ## Supported devices
 
@@ -26,9 +26,9 @@ Version 0.14.3 passed 33 unit tests and 96 emulator checks. Installation and com
 | --- | --- | --- |
 | Galaxy Watch4 or later, Wear OS 4+ (API 33+) | Install the `app/` launcher over ADB | Home screen, audio and haptic feedback, heart rate and notifications |
 | Galaxy Fit3 app, SM-R390 on R390XXU0AZA3 | Open the `.f3x` app in the unofficial [fit3-toolkit](https://github.com/yksen/fit3-toolkit) Hub | Full-screen terminal while open, 80 ms vibration pattern, notifications, steps and heart rate. The stock home stays in place. [Fit3 app guide](fit3/README.md) |
-| Galaxy Fit3 firmware, same model and base version | Install the firmware package from Google Drive | Boots into the helmet watch face. RITES replaces the app list and provides helmet, clock and screen settings. The package is about 11.2 MB and keeps English and Korean language resources. Version 0.8.3 was installed successfully on hardware. [Firmware guide](fit3/fw/README.md) |
+| Galaxy Fit3 firmware, same model and base version | Install the firmware package from Google Drive | Boots into the helmet watch face. RITES replaces the app list and provides helmet, clock and screen settings. The package is about 11.3 MB and keeps English and Korean language resources. Version 0.8.3 was installed successfully on hardware. [Firmware guide](fit3/fw/README.md) |
 
-The v0.14.3 distribution uses Samsung's stock Bluetooth settings. Flashing it again from a PC may require a watch reset.
+The v0.15.0 distribution uses Samsung's stock Bluetooth settings. Flashing it again from a PC may require a watch reset.
 
 ## Repository layout
 

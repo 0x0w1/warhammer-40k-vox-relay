@@ -38,7 +38,8 @@
 #define NOTICE_GROUP_ID 0x118
 #define TICK_MS 50
 #define SCAN_MS 5000
-#define ROWS 6
+#define ROWS 15
+enum { MODE_VOX, MODE_CHRONO, MODE_TALLY, MODE_CLOCK };
 #define LOG_HISTORY 32
 #define SAVE_PATH "/user/dw_face.sav"
 #define SAVE_MAGIC 0x33465744u                                                  /* "DWF3" */
@@ -56,8 +57,8 @@ static const u16 FACE_INK[THEMES] = { 0x74ff, 0xfbae, 0xedea, 0x6ed9, 0xd5b0, 0x
 #define MUTED 0x9cf4
 #define DIVIDER 0x31c7
 /* Coordinates in the approved 256 x 402 layouts. */
-/* Same frame rectangles as gen_fit3_helmet.PORTRAITS, centred on (128,97). */
-static const u8 HELMET_SIZE[THEMES][2] = {{119,94},{112,99},{114,94},{88,90},{98,93},{104,101}};
+/* Same frame rectangles as gen_fit3_helmet.PORTRAITS, centred on (128,126). */
+static const u8 HELMET_SIZE[THEMES][2] = {{167,132},{157,139},{160,132},{123,126},{137,130},{146,141}};
 #define hr_current() F(0x2c0cf38c, u32, (void))()
 #define hr_last(buf) F(0x2c0cf3d0, u32, (void *))(buf)
 /* Stock health DB loads stress-last.rec into this aligned, 16-byte record.
@@ -97,8 +98,29 @@ struct VFont {
 #ifdef __arm__
 typedef char vfont_is_32_bytes[sizeof(VFont) == 32 ? 1 : -1];
 #endif
+/* Dashboard numerals use pre-rendered 4-bit coverage at their display size. */
+typedef struct { u8 cp, advance, width, height; signed char x, y; u16 offset; } SmoothGlyph;
+typedef struct { VFont f; const SmoothGlyph *glyphs; const u8 *pixels; u8 count; } SmoothFont;
+static const SmoothGlyph *smooth_find(const SmoothFont *font, u32 cp) {
+    for (u32 i = 0; i < font->count; i++) if (font->glyphs[i].cp == cp) return &font->glyphs[i];
+    return 0;
+}
+static int smooth_glyph(const VFont *font, VGlyph *g, u32 cp, u32 next) {
+    (void)next;
+    const SmoothGlyph *m = smooth_find((const SmoothFont *)font, cp);
+    if (!m) return 0;
+    g->adv_w = m->advance; g->box_w = m->width; g->box_h = m->height;
+    g->ofs_x = m->x; g->ofs_y = m->y; g->flags = (u8)((g->flags & ~31u) | 4u);
+    return 1;
+}
+static const u8 *smooth_bitmap(const VFont *font, u32 cp) {
+    const SmoothFont *f = (const SmoothFont *)font;
+    const SmoothGlyph *m = smooth_find(f, cp);
+    return m ? f->pixels + m->offset : 0;
+}
+#include "dashboard-font.h"
 #define PF_BMP 96                                                               /* the largest glyph: PF_CLOCK doubled, 22 x 28 dots */
-typedef struct { VFont f; const PFont *pf; void *hg; u8 scale, hangul, narrow, pad; u8 bmp[PF_BMP]; } PixFont;   /* narrow: '.' and ' ' take half a cell; hg: the Hangul file */
+typedef struct { VFont f; const PFont *pf; void *hg; u8 quarters, hangul, narrow, pad; u8 bmp[PF_BMP]; } PixFont;   /* narrow: '.' and ' ' take half a cell; hg: the Hangul file */
 
 /* ---- Hangul: the large tables are a file on the watch (fit3/fw/dw_hg.bin), read a glyph at a time ----
  * The loader lives in flash whose bytes the stock firmware also copies into RAM as the initial values of its variables (the boot copies 0x2c3a03a4..0x2c3b6ff8
@@ -145,41 +167,56 @@ static i32 pf_find(const PFont *pf, u32 cp) {
     return -1;
 }
 static i32 pf_index(const PFont *pf, u32 cp) { i32 k = pf_find(pf, cp); if (k < 0) k = pf_find(pf, ' '); return k < 0 ? 0 : k; }
+static u32 scaled(const PixFont *p, u32 dots) { return (dots * p->quarters + 3) / 4; }
+/* Private glyphs used only by the four dashboard captions, in the Hangul cell. */
+#define METRIC_ICON_BASE 0xe000u
+static const u16 metric_icons[4][11] = {
+    {0x380,0x380,0x380,0x380,0x01c,0x39c,0x39c,0x01c,0,0x01c,0x01c},
+    {0,0x66c,0xffe,0xffe,0x7fc,0x3f8,0x1f0,0x0e0,0x040,0,0},
+    {0,0x020,0x070,0x050,0x0d8,0x198,0x388,0x30c,0x606,0x402,0},
+    {0x00f,0x00f,0x006,0x006,0x3fe,0x300,0x300,0x300,0x780,0x780,0}
+};
 static int pf_glyph(const VFont *f, VGlyph *g, u32 letter, u32 next) {
     (void)next;
-    const PixFont *p = (const PixFont *)f; u32 s = p->scale;
-    if (p->hangul && tx_hangul(letter) && p->hg && ((HgReader *)p->hg)->ok) {  /* 12 x 11 dots; the baseline is above the last two rows */
-        g->adv_w = (u16)(12 * s); g->box_w = (u16)(12 * s); g->box_h = (u16)(11 * s); g->ofs_x = 0; g->ofs_y = (short)(-2 * (i32)s);
+    const PixFont *p = (const PixFont *)f;
+    if (p->hangul && (letter - METRIC_ICON_BASE < 4 ||
+        (tx_hangul(letter) && p->hg && ((HgReader *)p->hg)->ok))) {  /* 12 x 11 dots; the baseline is above the last two rows */
+        g->adv_w = (u16)(scaled(p, 12)); g->box_w = (u16)(scaled(p, 12)); g->box_h = (u16)(scaled(p, 11)); g->ofs_x = 0; g->ofs_y = (short)(-(i32)scaled(p, 2));
     } else {
         const PFont *pf = p->pf;
-        g->adv_w = (u16)(pf->w * s); g->box_w = (u16)(pf->w * s); g->box_h = (u16)(pf->h * s); g->ofs_x = 0; g->ofs_y = (short)(-(i32)(pf->h - pf->base) * (i32)s);
-        if (p->narrow && (letter == '.' || letter == ' ')) { g->adv_w = (u16)(pf->w * s / 2); g->ofs_x = (short)(-(i32)(pf->w * s / 4)); }   /* the dot of the cell is in its middle */
+        g->adv_w = (u16)(scaled(p, pf->w)); g->box_w = (u16)(scaled(p, pf->w)); g->box_h = (u16)(scaled(p, pf->h)); g->ofs_x = 0; g->ofs_y = (short)(-(i32)scaled(p, pf->h - pf->base));
+        if (p->narrow && (letter == '.' || letter == ' ')) { g->adv_w = (u16)(scaled(p, pf->w) / 2); g->ofs_x = (short)(-(i32)(scaled(p, pf->w) / 4)); }   /* the dot of the cell is in its middle */
     }
     g->flags = (u8)((g->flags & ~31u) | 1u);                                    /* 1 bpp, not a placeholder */
     return 1;
 }
 static const u8 *pf_bitmap(const VFont *f, u32 letter) {
-    PixFont *p = (PixFont *)f; u32 s = p->scale, w, h; u16 rows[16];
-    if (p->hangul && hg_rows((HgReader *)p->hg, letter, rows)) { w = 12; h = 11; }
+    PixFont *p = (PixFont *)f; u32 w, h; u16 rows[16];
+    if (p->hangul && letter - METRIC_ICON_BASE < 4) {
+        mcopy(rows, metric_icons[letter - METRIC_ICON_BASE], sizeof metric_icons[0]);
+        w = 12; h = 11;
+    } else if (p->hangul && hg_rows((HgReader *)p->hg, letter, rows)) { w = 12; h = 11; }
     else {
         const PFont *pf = p->pf; const u8 *b = pf->bits + (u32)pf_index(pf, tx_hangul(letter) ? '?' : letter) * pf->h * pf->bpr; w = pf->w; h = pf->h;
         for (u32 y = 0; y < h; y++) { u32 r = 0; for (u32 k = 0; k < pf->bpr; k++) r = r << 8 | b[y * pf->bpr + k]; rows[y] = (u16)r; }
     }
     fill8(p->bmp, 0, PF_BMP); u32 bit = 0;                                       /* rows of dots, most significant bit first, no padding between rows */
-    for (u32 y = 0; y < h; y++)
-        for (u32 sy = 0; sy < s; sy++)
-            for (u32 x = 0; x < w; x++) {
-                u32 on = rows[y] >> (w - 1 - x) & 1u;
-                for (u32 sx = 0; sx < s; sx++, bit++) if (on && bit < PF_BMP * 8) p->bmp[bit >> 3] |= (u8)(0x80u >> (bit & 7));
-            }
+    const u32 width = scaled(p, w), height = scaled(p, h);
+    for (u32 y = 0; y < height; y++) {
+        u16 row = rows[y * 4 / p->quarters];
+        for (u32 x = 0; x < width; x++, bit++) {
+            if ((row >> (w - 1 - x * 4 / p->quarters)) & 1u)
+                p->bmp[bit >> 3] |= (u8)(0x80u >> (bit & 7));
+        }
+    }
     return p->bmp;
 }
-static const void *pf_init(PixFont *p, const PFont *pf, u32 scale, int hangul, int narrow) {
-    fill8(p, 0, sizeof *p); p->pf = pf; p->scale = (u8)scale; p->hangul = (u8)hangul; p->narrow = (u8)narrow;
+static const void *pf_init(PixFont *p, const PFont *pf, u32 quarters, int hangul, int narrow) {
+    fill8(p, 0, sizeof *p); p->pf = pf; p->quarters = (u8)quarters; p->hangul = (u8)hangul; p->narrow = (u8)narrow;
     i32 asc = pf->base, desc = pf->h - pf->base;
     if (hangul) { if (asc < 9) asc = 9; if (desc < 2) desc = 2; }
     p->f.glyph = pf_glyph; p->f.bitmap = pf_bitmap;
-    p->f.line_height = (asc + desc) * (i32)scale; p->f.base_line = desc * (i32)scale;
+    p->f.line_height = scaled(p, asc) + scaled(p, desc); p->f.base_line = scaled(p, desc);
     return &p->f;
 }
 
@@ -193,19 +230,20 @@ typedef struct NoticeGroup {
 typedef struct { u32 magic; u8 theme, clock12, keep_on, pad; u32 tally; } SaveFile;
 typedef struct {
     u32 magic;
-    u8 theme, clock12, keep_on, mode;                                           /* mode 0 VOX, 1 CHRONO, 2 TALLY */
+    u8 theme, clock12, keep_on, mode;
     u32 tally;
     Line hist[LOG_HISTORY]; u8 hist_n, hist_next, scroll_back; LineQ q; Line cur; u32 cur_len; u8 typing, ch_run, ch_preset, dirty;
     u32 ch_ms, ch_ref, now, last_scan, dirty_t;
     NoticeGroup *groups; u8 *rec;
     char tmp[128], vox_hm[6];
-    lv_obj_t *heart, *stress, *plate, *helm, *date, *clock, *ampm, *battery, *bat_fill, *pct, *steps, *rule, *logtitle, *voxhdr, *row[ROWS];
+    lv_obj_t *seconds, *distance, *unit, *caption[4], *heart, *stress, *plate, *helm, *date, *clock, *ampm, *battery, *bat_cap, *bat_fill, *pct, *steps, *rule, *logtitle, *voxhdr, *row[ROWS];
     lv_obj_t *big, *sub, *key[2], *key_lab[2], *fx;
     lv_timer_t *timer, *spin_timer;
     u8 helmet_held; u32 helmet_press_t;
     u8 fx_kind, fx_i, fx_n, spin_i; u32 fx_t, fx_ms, spin_t, status_t;
-    char c_heart[5], c_stress[5], c_date[20], c_clock[12], c_ampm[4], c_pct[6], c_steps[20], c_vox[32],  c_row[ROWS][TX_LINE_BYTES + 2], c_big[10], c_sub[24];
-    PixFont f_clock2, f_date, f_label, f_tab, f_log;
+    u8 label_language;
+    char c_seconds[4], c_distance[16], c_heart[5], c_stress[5], c_date[20], c_clock[12], c_ampm[4], c_pct[6], c_steps[20], c_vox[32],  c_row[ROWS][TX_LINE_BYTES + 2], c_big[10], c_sub[24];
+    PixFont f_clock2, f_label, f_tab, f_log, f_vox;
     HgReader hg;
 } Face;
 
@@ -242,6 +280,7 @@ static void fx_start(Face *s, u8 kind, u32 frames, u32 ms) {
 }
 static void spin_tick(lv_timer_t *tm) {
     Face *s = (Face *)timer_user_data(tm);
+    if (s->mode == MODE_VOX) return;
     u32 frames = (lv_tick_get() - s->spin_t) / SPIN_MS;
     s->spin_t += frames * SPIN_MS;
     u8 next = (u8)((s->spin_i + frames) % SPIN_FRAMES);
@@ -295,6 +334,13 @@ static int read_group(Face *s, NoticeGroup *group) {
     return added;
 }
 
+static void show_mode(Face *s);
+static void enter_vox(Face *s) {
+    s->helmet_held = 0;
+    if (s->mode == MODE_VOX) return;
+    s->mode = MODE_VOX;
+    show_mode(s);
+}
 static int scan_notices(Face *s, int announce) {
     if (!s->rec) return 0;
     int added = 0;
@@ -322,7 +368,7 @@ static int scan_notices(Face *s, int announce) {
     if (added) {
         i32 rt[12]; fill8(rt, 0, sizeof rt); rtc_get_time(rt);
         put2(put(put2(s->vox_hm, (u32)rt[3]), ":"), (u32)rt[2]);
-        if (announce) fx_start(s, 'n', FX_NOTE, FX_NOTE_MS);
+        if (announce) { enter_vox(s); fx_start(s, 'n', FX_NOTE, FX_NOTE_MS); }
     }
     s->last_scan = s->now;
     return added;
@@ -330,30 +376,40 @@ static int scan_notices(Face *s, int announce) {
 
 /* ================= drawing ================= */
 static void place_clock(Face *s) {
-    int width = 8 * PF_CLOCK.w * 2;
-    int x = (SCREEN_W-width-(s->clock12 ? 26 : 0))/2;
-    lv_obj_set_pos(s->clock, x, 181);
-    lv_obj_set_pos(s->ampm, x+width+5, 194);
+    lv_obj_set_pos(s->clock, 10, 220);
+    lv_obj_set_pos(s->ampm, 209, 225);
 }
 static void apply_theme(Face *s) {
     u32 t = s->theme;
     img_file(s->plate, 'p', t, 0);
-    lv_obj_set_pos(s->helm, (SCREEN_W-HELMET_SIZE[t][0])/2, 97-HELMET_SIZE[t][1]/2);
-    set_border_color(s->battery, FACE_INK[t]); set_bg_color(s->bat_fill, FACE_INK[t]);
+    lv_obj_set_pos(s->helm, (SCREEN_W-HELMET_SIZE[t][0])/2, 126-HELMET_SIZE[t][1]/2);
+    set_bg_color(s->bat_cap, FACE_INK[t]); set_border_color(s->battery, FACE_INK[t]); set_bg_color(s->bat_fill, FACE_INK[t]);
     set_text_color(s->logtitle, FACE_INK[t]); set_bg_color(s->rule, FACE_INK[t]); set_text_color(s->ampm, FACE_INK[t]);
+    for (int i = 0; i < 4; i++) set_text_color(s->caption[i], FACE_INK[t]);
+    set_text_color(s->steps, FACE_INK[t]); set_text_color(s->seconds, FACE_INK[t]);
     set_text_color(s->big, WHITE_INK); set_text_color(s->sub, MUTED);
     for (int i=0; i<2; i++) set_text_color(s->key_lab[i], FACE_INK[t]);
     img_file(s->helm, 'h', t, s->spin_i);
 }
 static void show_mode(Face *s) {
-    static const char *const modes[] = {"VOX", "CHRONO", "TALLY"};
-    int vox = s->mode == 0;
+    static const char *const modes[] = {"VOX", "CHRONO", "TALLY", "CLOCK"};
+    int vox = s->mode == MODE_VOX;
+    int tools = s->mode == MODE_CHRONO || s->mode == MODE_TALLY;
+    lv_obj_t *dashboard[] = {s->plate, s->helm, s->clock, s->ampm, s->date,
+                             s->battery, s->bat_cap, s->pct, s->seconds};
+    for (u32 i = 0; i < sizeof dashboard / sizeof dashboard[0]; i++) show(dashboard[i], !vox);
+    int metrics = s->mode == MODE_CLOCK;
+    show(s->heart, metrics); show(s->steps, metrics); show(s->stress, metrics);
+    show(s->distance, metrics); show(s->unit, metrics);
+    for (int i = 0; i < 4; i++) show(s->caption[i], metrics);
+    lv_obj_set_pos(s->logtitle, 20, vox ? 12 : 34);
+    lv_obj_set_pos(s->rule, 14, vox ? 37 : 281);
     lv_label_set_text(s->logtitle, modes[s->mode]);
     show(s->voxhdr, vox);
     for (int r = 0; r < ROWS; r++) show(s->row[r], vox);
-    show(s->big, !vox); show(s->sub, !vox); show(s->key[0], !vox); show(s->key[1], !vox);
-    if (s->mode == 1) { lv_label_set_text(s->key_lab[0], s->ch_run ? "STOP" : "GO"); lv_label_set_text(s->key_lab[1], "SET"); }
-    if (s->mode == 2) { lv_label_set_text(s->key_lab[0], "+1"); lv_label_set_text(s->key_lab[1], "-1"); }
+    show(s->big, tools); show(s->sub, tools); show(s->key[0], tools); show(s->key[1], tools);
+    if (s->mode == MODE_CHRONO) { lv_label_set_text(s->key_lab[0], s->ch_run ? "STOP" : "GO"); lv_label_set_text(s->key_lab[1], "SET"); }
+    if (s->mode == MODE_TALLY) { lv_label_set_text(s->key_lab[0], "+1"); lv_label_set_text(s->key_lab[1], "-1"); }
 }
 
 /* Decode the stored float without the hard-float ABI. 101 denotes an unavailable reading. */
@@ -374,8 +430,8 @@ static u32 battery_percent(void)
     return float_percent((u32)rec[BAT_PERCENT] | (u32)rec[BAT_PERCENT+1] << 8 | (u32)rec[BAT_PERCENT+2] << 16 | (u32)rec[BAT_PERCENT+3] << 24);
 }
 
-static void render(Face *s) {
-    u32 t = s->theme; char b[40], *p;
+static void render_dashboard(Face *s) {
+    char b[40], *p;
     i32 rt[12]; fill8(rt, 0, sizeof rt); rtc_get_time(rt);
     u32 h = (u32)rt[3], mi = (u32)rt[2], se = (u32)rt[1], d = (u32)rt[4], mo = (u32)rt[5], y = (u32)rt[6];
     int ok = h < 24u && mi < 60u && se < 60u;
@@ -386,16 +442,27 @@ static void render(Face *s) {
     TXT(s->date, s->c_date, b);
     if (ok) {
         u32 hh = s->clock12 ? (h % 12u ? h % 12u : 12u) : h;
-        p = put2(b, hh); p = put(p, ":"); p = put2(p, mi); p = put(p, ":"); put2(p, se);
-        TXT(s->clock, s->c_clock, b);
+        p = put2(b, hh); p = put(p, ":"); put2(p, mi);
+        TXT(s->clock, s->c_clock, b); put2(put(b, ":"), se); TXT(s->seconds, s->c_seconds, b);
         TXT(s->ampm, s->c_ampm, s->clock12 ? (h < 12u ? "AM" : "PM") : "");
-    } else { TXT(s->clock, s->c_clock, "--:--:--"); TXT(s->ampm, s->c_ampm, ""); }
+    } else { TXT(s->clock, s->c_clock, "--:--"); TXT(s->seconds, s->c_seconds, ":--"); TXT(s->ampm, s->c_ampm, ""); }
 
     if (s->now - s->status_t >= STATUS_MS) {
         s->status_t = s->now;
+        u8 language = SYS_LANG == LANG_KO ? 1 : 2;
+        if (s->label_language != language) {
+            static const char *const ko[] = {"\ue000 오늘 걸음", "\ue001 심박수", "\ue002 스트레스", "\ue003 추정 거리"};
+            static const char *const en[] = {"\ue000 STEPS", "\ue001 HEART", "\ue002 STRESS", "\ue003 EST. KM"};
+            for (int i = 0; i < 4; i++) lv_label_set_text(s->caption[i], language == 1 ? ko[i] : en[i]);
+            s->label_language = language;
+        }
         u32 bat = battery_percent();
-        lv_obj_set_size(s->bat_fill, bat <= 100 ? (i32)(12u * bat / 100u) : 0, 5);
-        if (bat <= 100) put(putn(b, bat, 1), "%"); else put(b, "--");
+        lv_obj_set_size(s->bat_fill, bat <= 100 ? (i32)(15u * bat / 100u) : 0, 7);
+        p = bat <= 100 ? put(putn(b, bat, 1), "%") : put(b, "--");
+        /* Align the icon with the ink of the right-aligned 12px-wide digits. */
+        i32 icon_x = 246 - 12 * (i32)(p - b) - 5 - 22;
+        lv_obj_set_pos(s->battery, icon_x, 7);
+        lv_obj_set_pos(s->bat_cap, icon_x + 19, 10);
         TXT(s->pct, s->c_pct, b);
         u32 hr = hr_current();
         if (hr && hr < 255) {
@@ -416,35 +483,47 @@ static void render(Face *s) {
         if (steps >= 1000) putn(put(putn(b, steps / 1000, 1), ","), steps % 1000, 3);
         else putn(b, steps, 1);
         TXT(s->steps, s->c_steps, b);
+        /* One step is estimated at 0.75 m; round the daily total to tenths of km. */
+        u32 tenths = steps / 400 * 3 + ((steps % 400) * 3 + 200) / 400;
+        p = putn(put(putn(b, tenths / 10, 1), "."), tenths % 10, 1);
+        lv_obj_set_pos(s->unit, 170 + 16 * (i32)(p - b), 370);
+        TXT(s->distance, s->c_distance, b);
     }
 
-    if (s->mode == 0) {
+}
+
+static void render(Face *s) {
+    u32 t = s->theme; char b[40], *p;
+    if (s->mode != MODE_VOX) render_dashboard(s);
+    if (s->mode == MODE_VOX) {
         if (s->clock12 && s->vox_hm[0]) {
             u32 hour = (s->vox_hm[0]-'0')*10u + s->vox_hm[1]-'0';
             p = put2(b, hour % 12u ? hour % 12u : 12u);
             p = put(p, s->vox_hm+2); put(p, hour < 12 ? " AM" : " PM");
         } else put(b, s->vox_hm[0] ? s->vox_hm : "--:--");
         TXT(s->voxhdr, s->c_vox, b);
+        int first = (int)s->hist_n - (ROWS - 1) - s->scroll_back;
+        if (first < 0) first = 0;
         for (u32 r = 0; r < ROWS; r++) {
             lv_obj_t *lab = s->row[r];
-            if (s->scroll_back || r < ROWS - 1) {
-                i32 idx = (i32)s->hist_n - (i32)(ROWS - 1) + (i32)r - s->scroll_back;
-                if (idx < 0) { TXT(lab, s->c_row[r], ""); continue; }
-                const Line *l = &s->hist[(s->hist_next + LOG_HISTORY - s->hist_n + (u32)idx) % LOG_HISTORY];
-                int old = r + 2 < ROWS;                                        /* not the newest history line: one step quieter */
+            u32 idx = first + r;
+            if (idx < s->hist_n) {
+                const Line *l = &s->hist[(s->hist_next + LOG_HISTORY - s->hist_n + idx) % LOG_HISTORY];
+                int old = idx + 1 < s->hist_n;
                 TXT(lab, s->c_row[r], l->t); set_text_color(lab, l->accent ? (old ? MUTED : WHITE_INK) : (old ? MUTED : FACE_INK[t]));
-            } else if (s->typing) {
+            } else if (idx > s->hist_n) { TXT(lab, s->c_row[r], ""); }
+            else if (s->typing) {
                 char lb[TX_LINE_BYTES + 2]; mcopy(lb, s->cur.t, s->cur_len); lb[s->cur_len] = '_'; lb[s->cur_len + 1] = 0;
                 TXT(lab, s->c_row[r], lb); set_text_color(lab, s->cur.accent ? WHITE_INK : FACE_INK[t]);
             } else { TXT(lab, s->c_row[r], ((s->now / 500) & 1) ? "> _" : "> "); set_text_color(lab, MUTED); }
         }
-    } else if (s->mode == 1) {
+    } else if (s->mode == MODE_CHRONO) {
         u32 ms = s->ch_ms + (s->ch_run ? s->now - s->ch_ref : 0), pm = PRESET_MIN[s->ch_preset], target = pm * 60000u;
         u32 disp = target ? (ms < target ? (target - ms + 999u) / 1000u : 0) : ms / 1000u;
         p = put2(b, disp / 60u); p = put(p, ":"); put2(p, disp % 60u); TXT(s->big, s->c_big, b);
         if (pm) { p = put(b, "COUNTDOWN "); p = putn(p, pm, 1); put(p, "M"); } else put(b, "STOPWATCH");
         TXT(s->sub, s->c_sub, b);
-    } else {
+    } else if (s->mode == MODE_TALLY) {
         putn(b, s->tally % 10000u, 4); TXT(s->big, s->c_big, b); TXT(s->sub, s->c_sub, "TALLY");
     }
 }
@@ -473,6 +552,7 @@ static void check_helmet_hold(Face *s, u32 now) {
 }
 static void on_helmet(lv_event_t *e) {
     Face *s = (Face *)lv_event_get_user_data(e);
+    if (s->mode == MODE_VOX) return;
     switch (lv_event_get_code(e)) {
     case EV_PRESSED: s->helmet_press_t = lv_tick_get(); s->helmet_held = 1; break;
     case EV_RELEASED:
@@ -486,7 +566,8 @@ static void on_helmet(lv_event_t *e) {
 static void on_mode_title(lv_event_t *e) {
     Face *s = (Face *)lv_event_get_user_data(e);
     if (lv_event_get_code(e) != EV_CLICKED) return;
-    s->mode = (s->mode + 1) % 3; s->now = lv_tick_get();
+    if (s->mode == MODE_VOX) return;
+    s->mode = s->mode == MODE_CLOCK ? MODE_CHRONO : s->mode + 1; s->now = lv_tick_get();
     motor_once(1, 1); show_mode(s); render(s);
 }
 static void on_key(lv_event_t *e) {
@@ -495,10 +576,10 @@ static void on_key(lv_event_t *e) {
     int k = o == s->key[1]; s->now = lv_tick_get();
     if (code == EV_LONG_PRESSED && !k) return;
     motor_once(1, 1);
-    if (s->mode == 1) {
+    if (s->mode == MODE_CHRONO) {
         if (!k) { if (s->ch_run) { s->ch_ms += s->now - s->ch_ref; s->ch_run = 0; } else { s->ch_ref = s->now; s->ch_run = 1; } }
         else { s->ch_run = 0; s->ch_ms = 0; if (code == EV_CLICKED) s->ch_preset = (u8)((s->ch_preset + 1) % 6); }
-    } else if (s->mode == 2) {
+    } else if (s->mode == MODE_TALLY) {
         if (!k) s->tally++; else s->tally = (code == EV_LONG_PRESSED || !s->tally) ? 0 : s->tally - 1;
         s->dirty = 1; s->dirty_t = s->now;
     }
@@ -545,12 +626,14 @@ static lv_obj_t *frame_box(lv_obj_t *r, i32 x, i32 y, i32 w, i32 h, u16 border, 
 static Face *face_create(lv_obj_t *root) {
     Face *s = (Face *)app_malloc(sizeof(Face)); if (!s) return 0;
     fill8(s, 0, sizeof(Face));
+    s->mode = MODE_CLOCK;
     s->rec = (u8 *)app_malloc(NOTICE_REC_SIZE);
     hg_open(&s->hg);
     s->now = lv_tick_get(); settings_load(s);
-    const void *F_CLOCK2 = pf_init(&s->f_clock2, &PF_CLOCK, 2, 0, 0), *F_DATE = pf_init(&s->f_date, &PF_SMALL, 1, 0, 1);
-    const void *F_LABEL = pf_init(&s->f_label, &PF_LABEL, 1, 0, 1), *F_TAB = pf_init(&s->f_tab, &PF_TAB, 1, 0, 0), *F_LOG = pf_init(&s->f_log, &PF_LOG, 1, 1, 0);
-    s->f_log.hg = &s->hg;
+    const void *F_CLOCK2 = pf_init(&s->f_clock2, &PF_CLOCK, 8, 0, 0);
+    const void *F_LABEL = pf_init(&s->f_label, &PF_LABEL, 4, 0, 1), *F_TAB = pf_init(&s->f_tab, &PF_TAB, 4, 0, 0), *F_LOG = pf_init(&s->f_log, &PF_LOG, 4, 1, 0);
+    const void *F_VOX = pf_init(&s->f_vox, &PF_LOG, 5, 1, 0);
+    s->f_vox.hg = s->f_log.hg = &s->hg;
 
     set_bg_color(root, PAPER); set_bg_opa(root, 255);
     s->plate = lv_img_create(root); lv_obj_set_pos(s->plate, 0, 0);
@@ -559,21 +642,30 @@ static Face *face_create(lv_obj_t *root) {
     lv_obj_add_flag(s->helm, FL_CLICKABLE);
     lv_obj_clear_flag(s->helm, FL_PRESS_LOCK | FL_SCROLLABLE);
     lv_obj_add_event_cb(s->helm, on_helmet, 0, s);
-    s->date = mk_text(root, 0, 158, SCREEN_W, F_DATE, MUTED, ALIGN_CENTER, "");
-    s->clock = mk_text(root, 0, 0, 8*PF_CLOCK.w*2+1, F_CLOCK2, WHITE_INK, ALIGN_LEFT, "");
-    s->ampm = mk_text(root, 0, 0, 20, F_LABEL, WHITE_INK, ALIGN_LEFT, "");
+    s->date = mk_text(root, 10, 5, 158, &UI_SMALL.f, WHITE_INK, ALIGN_LEFT, "");
+    s->clock = mk_text(root, 0, 0, 195, &UI_TIME.f, WHITE_INK, ALIGN_LEFT, "");
+    s->ampm = mk_text(root, 0, 0, 34, F_LABEL, WHITE_INK, ALIGN_LEFT, "");
     lv_obj_add_flag(s->clock, FL_CLICKABLE); lv_obj_add_event_cb(s->clock, on_clock, 0, s);
     lv_obj_add_flag(s->ampm, FL_CLICKABLE); lv_obj_add_event_cb(s->ampm, on_clock, 0, s);
-    s->battery = frame_box(root, 203, 13, 16, 9, WHITE_INK, 1);
-    s->bat_fill = mk_box(s->battery, 1, 1, 1, 5, 0, WHITE_INK);
-    s->pct = mk_text(root, 222, 10, 34, F_LOG, WHITE_INK, ALIGN_LEFT, "");
-    s->heart = mk_text(root, 27, 10, 28, F_LOG, WHITE_INK, ALIGN_LEFT, "");
-    s->steps = mk_text(root, 77, 10, 67, F_LOG, WHITE_INK, ALIGN_LEFT, "");
-    s->stress = mk_text(root, 166, 10, 32, F_LOG, WHITE_INK, ALIGN_LEFT, "");
+    s->seconds = mk_text(root, 207, 253, 39, &UI_SMALL.f, WHITE_INK, ALIGN_RIGHT, "");
+    lv_obj_add_flag(s->seconds, FL_CLICKABLE); lv_obj_add_event_cb(s->seconds, on_clock, 0, s);
+    s->battery = frame_box(root, 0, 7, 19, 11, WHITE_INK, 1);
+    s->bat_cap = mk_box(root, 0, 10, 3, 5, 0, WHITE_INK);
+    s->bat_fill = mk_box(s->battery, 1, 1, 1, 7, 0, WHITE_INK);
+    s->pct = mk_text(root, 194, 5, 52, &UI_SMALL.f, WHITE_INK, ALIGN_RIGHT, "");
+    s->steps = mk_text(root, 109, 293, 137, &UI_STEPS.f, WHITE_INK, ALIGN_RIGHT, "");
+    s->heart = mk_text(root, 10, 361, 75, &UI_VALUE.f, WHITE_INK, ALIGN_LEFT, "");
+    s->stress = mk_text(root, 90, 361, 69, &UI_VALUE.f, WHITE_INK, ALIGN_LEFT, "");
+    s->distance = mk_text(root, 168, 361, 66, &UI_VALUE.f, WHITE_INK, ALIGN_LEFT, "");
+    s->unit = mk_text(root, 232, 370, 23, F_LOG, MUTED, ALIGN_LEFT, "km");
+    s->caption[0] = mk_text(root, 10, 298, 93, F_LOG, MUTED, ALIGN_LEFT, "");
+    static const i32 metric_x[] = {10, 90, 168};
+    for (int i = 0; i < 3; i++)
+        s->caption[i+1] = mk_text(root, metric_x[i], 340, 79, F_LOG, MUTED, ALIGN_LEFT, "");
     s->rule = mk_box(root, 14, 233, 228, 1, 0, WHITE_INK);
     s->logtitle = mk_text(root, 15, 245, 80, F_LABEL, WHITE_INK, ALIGN_LEFT, "VOX");
-    s->voxhdr = mk_text(root, 143, 245, 98, F_LABEL, MUTED, ALIGN_RIGHT, "");
-    for (int r=0; r<ROWS; r++) s->row[r] = mk_text(root, 15, 268+20*r, 228, F_LOG, WHITE_INK, ALIGN_LEFT, "");
+    s->voxhdr = mk_text(root, 143, 12, 98, F_LABEL, MUTED, ALIGN_RIGHT, "");
+    for (int r=0; r<ROWS; r++) s->row[r] = mk_text(root, 11, 47+23*r, TX_LINE_W + TX_CW_ASCII, F_VOX, WHITE_INK, ALIGN_LEFT, "");
     s->big = mk_text(root, 8, 287, 116, F_CLOCK2, 0xffff, ALIGN_CENTER, "");
     s->sub = mk_text(root, 8, 322, 116, F_LABEL, 0xffff, ALIGN_CENTER, "");
     for (int i = 0; i < 2; i++) {

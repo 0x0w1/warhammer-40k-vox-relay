@@ -114,10 +114,15 @@ def hangul_split(t):
 def main(argv):
     for p in (JB, FUSION):
         if not os.path.isfile(p): raise SystemExit("%s missing: run scripts/fetch_fit3_fonts.sh" % p)
+    from gen_fit3_dashboard_font import generate as dashboard_font
+    from pathlib import Path
+    dashboard = dashboard_font()
+    dashboard_path = Path(OUT).with_name('dashboard-font.h')
     text, sizes, hbytes, blob = generate()
     if "--check" in argv:
-        same = os.path.isfile(OUT) and open(OUT, encoding="utf-8").read() == text and os.path.isfile(HG_BLOB) and open(HG_BLOB, "rb").read() == blob
+        same = dashboard_path.is_file() and dashboard_path.read_text() == dashboard and os.path.isfile(OUT) and open(OUT, encoding="utf-8").read() == text and os.path.isfile(HG_BLOB) and open(HG_BLOB, "rb").read() == blob
         print("%s: %s" % (os.path.relpath(OUT, ROOT), "up to date" if same else "OUT OF DATE (run scripts/gen_fit3_fonts.py)")); return 0 if same else 1
+    dashboard_path.write_text(dashboard)
     open(OUT, "w", encoding="utf-8").write(text); open(HG_BLOB, "wb").write(blob)
     print("wrote %s: %s; Hangul %d bytes (%s: %d bytes)" % (os.path.relpath(OUT, ROOT), ", ".join("%s %dx%d" % (n, w, h) for n, (w, h, _) in sizes.items()), hbytes,
                                                             os.path.relpath(HG_BLOB, ROOT), len(blob)))

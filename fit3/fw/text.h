@@ -1,13 +1,13 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* text.h: notification text for the log of the firmware-mode watch face (fit3/fw/face.c), kept apart so that scripts/test_fit3_wrap.c can test it on a PC.
  *
- * The log font (fit3/fw/fonts.h, drawn doubled) is monospaced: a Latin character is TX_CW_ASCII px wide, a Hangul one TX_CW_HANGUL. Lines are measured in pixels
+ * The log font (fit3/fw/fonts.h, drawn at 125%) is monospaced: a Latin character is TX_CW_ASCII px wide, a Hangul one TX_CW_HANGUL. Lines are measured in pixels
  * and wrapped between words: a word that does not fit the rest of the line starts the next one, only a word longer than a whole line is cut, a '\n' of the message
  * starts a new line, spaces at the start of a line and runs of spaces or line breaks are dropped, and a UTF-8 character is never split. */
-#define TX_CW_ASCII 14
-#define TX_CW_HANGUL 24
-#define TX_LINE_W 228                                                    /* the width of a log row */
-#define TX_LINE_BYTES 32                                                 /* 9 Hangul (27 bytes) or 16 Latin characters at most, and the NUL */
+#define TX_CW_ASCII 9
+#define TX_CW_HANGUL 15
+#define TX_LINE_W 225                                                    /* the width of a log row */
+#define TX_LINE_BYTES 46                                                 /* 15 Hangul syllables in UTF-8 and the NUL */
 #define TX_QUEUE 8
 
 typedef struct { char t[TX_LINE_BYTES]; u8 accent, pad[3]; } Line;

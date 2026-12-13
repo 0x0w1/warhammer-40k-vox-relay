@@ -56,11 +56,20 @@ def sprite(theme, i):
     return artwork().crop((x, y, x + W_, y + H_))
 
 
-PLATES = ATLAS.parent / "health-plates.png"
-PLATE_HEIGHT = 151
+PLATES = ATLAS.parent / "scope-plates.png"
+PLATE_HEIGHT = 210
 # The atlas uses a fixed local pivot for all 16 frames of each helmet.
-PORTRAITS = tuple(((256-w)//2, 97-h//2, w, h)
-                  for w,h in ((119,94), (112,99), (114,94), (88,90), (98,93), (104,101)))
+NATIVE_SIZES = ((119,94), (112,99), (114,94), (88,90), (98,93), (104,101))
+def scope_size(n):
+    return (7*n + 2)//5
+
+PORTRAITS = tuple(((256-scope_size(w))//2, 126-scope_size(h)//2, scope_size(w), scope_size(h))
+                  for w,h in NATIVE_SIZES)
+
+def scope_sprite(theme, angle):
+    w, h = NATIVE_SIZES[theme]
+    return sprite(theme, angle).crop((0, 0, w, h)).resize((scope_size(w), scope_size(h)), Image.Resampling.NEAREST)
+
 
 
 def generate(cache=None):
@@ -84,7 +93,7 @@ def generate(cache=None):
                 frames[filename] = path.read_bytes()
             else:
                 panel = header.crop((x, y, x+w, y+h))
-                portrait = sprite(theme, i)
+                portrait = scope_sprite(theme, i)
                 panel.paste(portrait, (0, 0), portrait.getchannel("A"))
                 data = encode(panel)
                 frames[filename] = data

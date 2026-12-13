@@ -25,7 +25,9 @@ def main():
     args.output.mkdir(parents=True, exist_ok=True)
     grids = [Image.new("RGB", (768, 804)) for _ in range(FRAMES)]
     seam = (14, 15, 0, 1, 2)
-    sheet = Image.new("RGB", (126 * len(seam), 121 * len(HELMETS)), (9, 12, 16))
+    column_width = max(w for _, _, w, _ in PORTRAITS) + 8
+    row_height = max(h for _, _, _, h in PORTRAITS) + 20
+    sheet = Image.new("RGB", (column_width * len(seam), row_height * len(HELMETS)), (9, 12, 16))
     labels = ImageDraw.Draw(sheet)
     for t, (x, y, w, h) in enumerate(PORTRAITS):
         with Image.open(args.screens / f"layout-{t}.png") as screen:
@@ -46,9 +48,9 @@ def main():
             bg.paste(panel, (x, y))
             grids[i].paste(bg, ((t % 3) * 256, (t // 3) * 402))
             if i in seam:
-                column = seam.index(i) * 126
-                sheet.paste(panel, (column + (126 - w) // 2, t * 121 + 14))
-                labels.text((column + 4, t * 121), f"{HELMETS[t]} {i:02}", fill="white")
+                column = seam.index(i) * column_width
+                sheet.paste(panel, (column + (column_width - w) // 2, t * row_height + 14))
+                labels.text((column + 4, t * row_height), f"{HELMETS[t]} {i:02}", fill="white")
         if len({frame.tobytes() for frame in frames}) != FRAMES:
             raise ValueError(f"Repeated frame in {HELMETS[t]}")
         changes = [np.abs(frame.astype(int) - frames[i - 1]).mean() for i, frame in enumerate(frames)]

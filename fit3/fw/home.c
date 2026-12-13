@@ -88,8 +88,7 @@ u32 message_popup(u32 op, u32 id, u32 arg, u32 anim, u32 enter, u32 leave, u32 d
             s->now = lv_tick_get();
             /* The popup may arrive before the new inbox record is readable. */
             if (scan_notices(s, 0)) {
-                s->mode = 0;
-                show_mode(s);
+                enter_vox(s);
                 s->fx_n = 0;
                 show(s->fx, 0);
                 render(s);
@@ -126,7 +125,7 @@ static void on_home_screen(lv_event_t *e) {
     u32 dir = lv_indev_get_gesture_dir(lv_indev_get_act());
     if (h->vox) h->vox->helmet_held = 0;
     if (dir == 4 || dir == 8) {
-        if (h->vox && h->vox->mode == 0) { scroll_log(h->vox, dir == 8); ui_gesture_consume(); }
+        if (h->vox && h->vox->mode == MODE_VOX) { scroll_log(h->vox, dir == 8); ui_gesture_consume(); }
         return;
     }
     if (dir == 1) wm_open(2, MENU_ID, 0, 0xf);
@@ -178,9 +177,11 @@ __attribute__((section(".text.hook.home_event"))) u32 home_event(u32 cls, u32 ki
         s->now = lv_tick_get();
         scan_notices(s, 0); /* mark messages already in the inbox before clearing */
         s->helmet_held = 0;
-        s->mode = 0;
-        show_mode(s);
         clear_log(s);
+        s->mode = MODE_CLOCK;
+        s->status_t = s->now - STATUS_MS;
+        show_mode(s);
+        render(s);
         fx_start(s, 'b', FX_BOOT, FX_BOOT_MS);
         return 0;
     }

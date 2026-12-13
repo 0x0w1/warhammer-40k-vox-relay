@@ -260,7 +260,12 @@ class Fonts(unittest.TestCase):
             cw, h, base, cells = self.gf.build_font(px, w, thr, chars)
             self.assertLessEqual(cw * h * (2 if name in ("PF_CLOCK", "PF_SMALL", "PF_LOG") else 1) ** 2, 96 * 8, name)   # PF_BMP of face.c
         cw = self.gf.build_font(12, 400, 110, "M")[0]
-        self.assertEqual(cw * 2, 14)                                              # TX_CW_ASCII of text.h
+        self.assertEqual((cw * 5 + 3) // 4, 9)                                              # TX_CW_ASCII of text.h
+
+    @unittest.skipUnless(os.path.isfile(os.path.join(os.path.dirname(__file__), "../build/fonts/JetBrainsMono.ttf")), "JetBrains Mono font missing")
+    def test_dashboard_font_is_current(self):
+        from gen_fit3_dashboard_font import ROOT, generate
+        self.assertEqual((ROOT / "fit3/fw/dashboard-font.h").read_text(), generate())
 
     def test_header_is_current(self):
         text, _, _, blob = self.gf.generate()
@@ -325,12 +330,12 @@ class Fx(unittest.TestCase):
     def test_helmets_rotate_on_a_fixed_axis(self):
         import gen_fit3_helmet as g
         for theme, (_, _, width, height) in enumerate(g.PORTRAITS):
-            frames = [g.sprite(theme, i) for i in range(g.FRAMES)]
+            frames = [g.scope_sprite(theme, i) for i in range(g.FRAMES)]
             self.assertEqual(len({frame.tobytes() for frame in frames}), 16)
             for frame in frames:
                 left, top, right, bottom = frame.getchannel("A").getbbox()
-                self.assertLessEqual(abs(left + right - width), 2)
-                self.assertLessEqual(abs(top + bottom - height), 2)
+                self.assertLessEqual(abs(left + right - width), 4)
+                self.assertLessEqual(abs(top + bottom - height), 4)
                 self.assertLessEqual(right, width)
                 self.assertLessEqual(bottom, height)
 
@@ -342,11 +347,11 @@ class Fx(unittest.TestCase):
         with Image.open(g.PLATES) as source:
             for theme, (x, y, w, h) in enumerate(g.PORTRAITS):
                 self.assertLessEqual(abs(2*x + w - 256), 1)
-                self.assertLessEqual(abs(2*y + h - 194), 1)
+                self.assertLessEqual(abs(2*y + h - 252), 1)
                 plate = source.crop((x, theme*g.PLATE_HEIGHT+y, x+w, theme*g.PLATE_HEIGHT+y+h))
                 fixed = np.frombuffer(g.encode(plate), "<u2", offset=4).reshape(h, w)
                 for frame in range(16):
-                    alpha = np.asarray(g.sprite(theme, frame).getchannel("A"))[:h,:w]
+                    alpha = np.asarray(g.scope_sprite(theme, frame).getchannel("A"))[:h,:w]
                     actual = np.frombuffer(frames[g.name(theme, frame)], "<u2", offset=4).reshape(h, w)
                     np.testing.assert_array_equal(actual[alpha == 0], fixed[alpha == 0])
 
@@ -401,26 +406,26 @@ class Wrap(unittest.TestCase):
             else: cur.append(ln.split("|", 1)[1])
         return res
 
-    def px(self, t): return sum(24 if 0xac00 <= ord(c) <= 0xd7a3 or 0x3131 <= ord(c) <= 0x3163 else 14 for c in t)
+    def px(self, t): return sum(15 if 0xac00 <= ord(c) <= 0xd7a3 or 0x3131 <= ord(c) <= 0x3163 else 9 for c in t)
 
     def test_words_stay_whole(self):
         (a, b, c, d) = self.lines("!엄마\t밥 먹었니? 똠얌꿍 뷁 ㅋㅋ ok", "!Kakao\tHello world this is a long message\nsecond line", ">VOX LINK UP", "!a\nb\t  x  \n\n y")
-        self.assertEqual(a, ["엄마: 밥 먹었니?", "똠얌꿍 뷁 ㅋㅋ OK"])
-        self.assertEqual(b, ["KAKAO: HELLO", "WORLD THIS IS A", "LONG MESSAGE", "SECOND LINE"])
+        self.assertEqual(a, ["엄마: 밥 먹었니? 똠얌꿍 뷁", "ㅋㅋ OK"])
+        self.assertEqual(b, ["KAKAO: HELLO WORLD THIS", "IS A LONG MESSAGE", "SECOND LINE"])
         self.assertEqual(c, ["> VOX LINK UP"])
         self.assertEqual(d, ["A B: X", "Y"])
 
     def test_long_words_are_cut_at_the_line_end(self):
-        (a, b) = self.lines("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123", "가나다라마바사아자차카타파하")
-        self.assertEqual(a, ["ABCDEFGHIJKLMNOP", "QRSTUVWXYZ0123"])
-        self.assertEqual(b, ["가나다라마바사아자", "차카타파하"])
+        (a, b) = self.lines("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123", "가나다라마바사아자차카타파하가나다")
+        self.assertEqual(a, ["ABCDEFGHIJKLMNOPQRSTUVWXY", "Z0123"])
+        self.assertEqual(b, ["가나다라마바사아자차카타파하가", "나다"])
 
     def test_every_line_fits(self):
         import random
         rnd = random.Random(3); words = ["가", "한글", "메시지가", "도착했습니다", "OK", "ㅋㅋㅋ", "A" * 25, "뷁" * 12, "x"]
         for _ in range(40):
             msg = "!" + rnd.choice(words) + "\t" + " ".join(rnd.choice(words) + ("\n" if rnd.random() < 0.1 else "") for _ in range(rnd.randrange(1, 14)))
-            for ln in self.lines(msg)[0]: self.assertLessEqual(self.px(ln), 228, ln)
+            for ln in self.lines(msg)[0]: self.assertLessEqual(self.px(ln), 225, ln)
 
 
 @unittest.skipUnless(HAVE_TK, "fit3-toolkit not found")
