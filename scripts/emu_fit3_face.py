@@ -184,7 +184,7 @@ def main(argv):
     check(angles == [(angles[0]+i) % HELM_FRAMES for i in range(33)],
           "two continuous 16-frame turns in 4000 ms")
     L = set(labels().values())
-    for t in ("74", "38", "2026. 12. 10", "21:15", ":30", "87%", "4,321", "3.2", "\ue003 추정 거리", "CLOCK"): check(t in L, "label %r" % t)
+    for t in ("74", "38", "2026. 12. 10", "21:15", ":30", "87%", "4,321", "3.2", "\ue003 추정 거리"): check(t in L, "label %r" % t)
     redraw(); s.png(os.path.join(out, "face.png"), 2)
 
     e.w32(daily_steps_addr, 9090); run(18)
@@ -259,6 +259,10 @@ def main(argv):
     run(2)
     check(by_text("21:15") and not pulses, "24-hour time taps preserve the format without vibration")
     menu = e.call(0x2c210898, 0, 0, 0, 0, max_insns=400_000_000)
+    entries = [e.cstr(e.call(A["label_get_text"], o)) for o in walk(menu) if e.u32(o)==A["label_class"]]
+    apps = [entries[i+1] for i,x in enumerate(entries) if x == ">>"]
+    check(len(set(apps)) == 12 and apps[:6] == ["MEDIA", "FIND PHONE", "WEATHER", "TIMER", "STOPWATCH", "ALARM"],
+          "RITES keeps all 12 apps and orders the first six")
     def menu_key(text):
         label = next(o for o in walk(menu) if e.u32(o)==A["label_class"]
                      and e.cstr(e.call(A["label_get_text"],o))==text)
@@ -275,9 +279,12 @@ def main(argv):
     e.write(SYS_LANG, bytes([7])); run(2)                                       # language_en_rUS
     check("Dec. 10. 2026" in set(labels().values()), "another system language: Dec. 10. 2026")
     redraw(); s.png(os.path.join(out, "face-en-12h.png"), 2)
-    mode_title = by_text("CLOCK")
-    click(mode_title); run(2)
-    check(by_text("CHRONO") and by_text("STOPWATCH") and by_text("GO"), "CLOCK title opens CHRONO")
+    check(not by_text("CLOCK"), "no CLOCK caption on home")
+    date_label = by_text("Dec. 10. 2026")
+    def tap_date(): e.call(A["event_send"], date_label, 4, 0)
+    tap_date(); run(2)
+    mode_title = by_text("CHRONO")
+    check(by_text("CHRONO") and by_text("STOPWATCH") and by_text("GO"), "date opens CHRONO")
     redraw(); s.png(os.path.join(out, "chrono.png"), 2)
     click(mode_title); run(2)
     check(by_text("TALLY") and by_text("0000") and by_text("+1"), "CHRONO title opens TALLY")
@@ -298,8 +305,8 @@ def main(argv):
         s.show(menu)
         def pixel(x, y): return struct.unpack_from("<H", s.fb, 2 * (y * 256 + x))[0]
         ink = (0x74ff, 0xfbae, 0xedea, 0x6ed9, 0xd5b0, 0xc5f5)[index]
-        panel = (0x08e9, 0x38c4, 0x31a2, 0x0966, 0x2964, 0x2948)[index]
-        check(pixel(100, 38) == ink and pixel(210, 65) == panel, "live menu palette: " + helmets[index])
+        panel = sum(((((ink >> shift) & mask) * 28) >> 8) << shift for shift, mask in [(11,31),(5,63),(0,31)])
+        check(pixel(100, 43) == ink and pixel(210, 65) == panel, "live menu palette: " + helmets[index])
         s.png(os.path.join(out, "menu-%d.png" % index), 1)
         s.show(scr)
         e.call(0x2c1dc4b4, 0, 0, 0, 0, max_insns=400_000_000)
@@ -341,7 +348,7 @@ def main(argv):
     event = e.alloc(8)
     e.write(event, struct.pack("<II", 0x23, 123))
     reset_home()
-    click(mode_title); click(mode_title)
+    tap_date(); click(mode_title)
     prior_pulses = len(pulses)
     inbox[group_id].append((778, "민지", "도착했어"))
     e.call(0x2c21f0dc, event, max_insns=400_000_000)
@@ -451,7 +458,7 @@ def main(argv):
     e.hook(0x2c26a35c, lambda em: 0)  # no active workout timer
     key_message = e.alloc(8)
     e.write(key_message, struct.pack("<HHI", 0x406, 0, 0))
-    click(mode_title); click(mode_title)
+    tap_date(); click(mode_title)
     before_reset = len(opened)
     e.call(0x2c225f2c, key_message, max_insns=400_000_000)
     run(30)
@@ -466,6 +473,9 @@ def main(argv):
     lcd(0)
     e.call(A["event_send"], mode_title, 5, 0)
     check(navigation[-1:] == [(7, 0x4457)], "holding the VOX tab still reaches RITES with a stock menu")
+    reset_home()
+    e.call(A["event_send"], date_label, 5, 0)
+    check(navigation[-2:] == [(7, 0x4457)] * 2, "holding the date opens RITES")
     boot_word = 0x200fb4e4 + 0x10 * 0x30 + 0x14
     e.w32(boot_word, 0xd3a70001)
     e.call(target, *popup)

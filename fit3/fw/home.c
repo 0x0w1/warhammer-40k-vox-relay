@@ -66,6 +66,8 @@ static void face_cfg_load(SaveFile *f) {                        /* the watch fac
     fill8(f, 0, sizeof *f); f->magic = SAVE_MAGIC;
 }
 
+#include "apps.h"
+
 /* ================= home: window 0x02 ================= */
 typedef struct {
     u32 magic; lv_obj_t *scr; Face *vox;
@@ -149,7 +151,11 @@ static lv_obj_t *home_build(int pending) {
     fill8(h, 0, sizeof(Home)); h->magic = HOME_MAGIC; h->scr = scr;
     USER_DATA(scr) = h;
     h->vox = face_create(scr);                                   /* keeps the display on only with SCREEN: ON (RITES) */
-    if (h->vox) lv_obj_add_event_cb(h->vox->logtitle, on_rites_shortcut, EV_LONG_PRESSED, h);
+    if (h->vox) {
+        lv_obj_add_flag(h->vox->date, FL_CLICKABLE);
+        lv_obj_add_event_cb(h->vox->date, on_rites_shortcut, EV_LONG_PRESSED, h);
+        lv_obj_add_event_cb(h->vox->logtitle, on_rites_shortcut, EV_LONG_PRESSED, h);
+    }
     else mk_text(scr, 14, 150, 228, FT_LOG, C_FG[0], ALIGN_CENTER, "COGITATOR FAULT\nSWIPE UP: RITES");
     if (pending) { h->pending = 1; h->healthy_t = lv_timer_create(on_healthy, HEALTHY_MS, h); }
     lv_obj_add_event_cb(scr, on_home_screen, 0, h);
@@ -204,9 +210,9 @@ __attribute__((section(".text.hook.home_destroy"))) u32 home_destroy(u32 a, u32 
 /* ================= RITES: window 0x07 ================= */
 #define APPLIST_TEMPLATE 0x2c30021cu                              /* 12 rows of 12 bytes: u8 kind, pad, s16 window id, char *icon, u16 text id, pad */
 #define MN_ROWS 12
-#define MN_ROW_H 50
-#define MN_GAP 6
-#define MN_TOP 44
+#define MN_ROW_H 49
+#define MN_GAP 7
+#define MN_TOP 53
 typedef struct { u8 id; char name[12]; } WinName;
 static const WinName MN_NAMES[] = {
     { 0x08, "HEALTH" }, { 0x1c, "MEDIA" }, { 0x22, "FIND PHONE" }, { 0x4a, "WEATHER" }, { 0x4e, "CALENDAR" }, { 0x36, "SETTINGS" },
@@ -214,7 +220,8 @@ static const WinName MN_NAMES[] = {
 };
 typedef struct {
     u32 magic; lv_obj_t *scr, *list, *row[MN_ROWS], *b_face, *l_face, *b_menu, *l_menu, *b_theme, *l_theme, *b_clock, *l_clock, *b_screen, *l_screen, *b_popup, *l_popup, *note;
-    lv_obj_t *title, *rule, *section;
+    lv_obj_t *title, *rule, *section, *arrow[MN_ROWS];
+    SmoothFont font, heading;
     struct { lv_obj_t *box, *label; } key[MN_ROWS + 6];
     i16 win[MN_ROWS]; u8 nrow, nkeys, busy; Cfg cfg; SaveFile face;
 } Menu;
@@ -229,10 +236,14 @@ static char *put_name(char *b, i32 win) {
     static const char HEX[] = "0123456789ABCDEF";
     b = put(b, "WINDOW 0X"); *b++ = HEX[(win >> 4) & 15]; *b++ = HEX[win & 15]; *b = 0; return b;
 }
+static void on_row(lv_event_t *e);
 static lv_obj_t *mn_key(Menu *m, i32 y, lv_obj_t **lab, void (*cb)(lv_event_t *)) {
-    lv_obj_t *k = mk_box(m->list, 6, y, SCREEN_W - 12, MN_ROW_H, 2, C_KEYBG);
+    lv_obj_t *k = mk_box(m->list, 9, y, SCREEN_W - 18, MN_ROW_H, 4, C_KEYBG);
     set_border_width(k, 1);
-    *lab = mk_text(k, 12, 13, SCREEN_W - 36, FT_LOG, WHITE_INK, ALIGN_LEFT, "");
+    int row=cb==on_row;
+    const void *font=m->font.glyphs ? (const void *)&m->font.f : FT_LOG;
+    if (row) m->arrow[m->nrow]=mk_text(k,11,14,28,font,WHITE_INK,ALIGN_LEFT,">>");
+    *lab = mk_text(k,row?44:9,14,row?190:220,font,WHITE_INK,ALIGN_LEFT,"");
     m->key[m->nkeys].box = k;
     m->key[m->nkeys++].label = *lab;
     lv_obj_add_event_cb(k, cb, 0, m);
@@ -240,19 +251,17 @@ static lv_obj_t *mn_key(Menu *m, i32 y, lv_obj_t **lab, void (*cb)(lv_event_t *)
 }
 /* Each menu uses the same highlight as its watch face, on two dark surfaces. */
 static void menu_colors(Menu *m) {
-    static const u16 backdrop[THEMES] = { 0x0023, 0x1801, 0x1060, 0x0042, 0x1041, 0x1002 };
-    static const u16 panel[THEMES] = { 0x08e9, 0x38c4, 0x31a2, 0x0966, 0x2964, 0x2948 };
-    u8 theme = m->face.theme;
-    u16 ink = FACE_INK[theme];
-    set_bg_color(m->scr, backdrop[theme]);
+    u16 ink = FACE_INK[m->face.theme];
+    set_bg_color(m->scr, PAPER);
     set_text_color(m->title, ink);
     set_bg_color(m->rule, ink);
     set_text_color(m->section, ink);
     set_text_color(m->note, WHITE_INK);
     for (u32 i = 0; i < m->nkeys; i++) {
-        set_bg_color(m->key[i].box, panel[theme]);
-        set_border_color(m->key[i].box, ink);
-        set_text_color(m->key[i].label, ink);
+        set_bg_color(m->key[i].box, shade(ink, 28));
+        set_border_color(m->key[i].box, shade(ink, 82));
+        set_text_color(m->key[i].label, WHITE_INK);
+        if (i<m->nrow) set_text_color(m->arrow[i],ink);
     }
 }
 static void menu_labels(Menu *m) {
@@ -291,7 +300,7 @@ static void on_row(lv_event_t *e) {
 }
 static void on_menu_screen(lv_event_t *e) {
     Menu *m = (Menu *)lv_event_get_user_data(e); u32 code = lv_event_get_code(e);
-    if (code == EV_DELETE) { m->magic = 0; app_free(m); return; }
+    if (code == EV_DELETE) { m->magic = 0; font_drop(&m->font,1); font_drop(&m->heading,1); app_free(m); return; }
     if (code == EV_GESTURE && lv_indev_get_gesture_dir(lv_indev_get_act()) == 2) { wm_open(3, -1, 0, BACK_ANIM); ui_gesture_consume(); }
 }
 static lv_obj_t *menu_build(const Cfg *cfg) {
@@ -300,18 +309,21 @@ static lv_obj_t *menu_build(const Cfg *cfg) {
     Menu *m = (Menu *)app_malloc(sizeof(Menu)); if (!m) return scr;
     fill8(m, 0, sizeof(Menu)); m->magic = MENU_MAGIC; m->scr = scr; m->cfg = *cfg; face_cfg_load(&m->face);
     USER_DATA(scr) = m;
-    m->title = mk_text(scr, 0, 8, SCREEN_W, FT_LOG, WHITE_INK, ALIGN_CENTER, "// RITES OF ACCESS //");
-    m->rule = mk_box(scr, 6, 38, SCREEN_W - 12, 1, 0, C_BLACK);
+    font_load(&m->font,FONT_MENU);
+    const void *font=font_load(&m->heading,FONT_RITES);
+    m->title = mk_text(scr, 0, 13, SCREEN_W, font?font:FT_LOG, WHITE_INK, ALIGN_CENTER, "// RITES OF ACCESS //");
+    m->rule = mk_box(scr, 10, 43, SCREEN_W - 20, 1, 0, C_BLACK);
     lv_obj_t *l = m->list = lv_obj_create(scr);
-    lv_obj_set_size(l, SCREEN_W, SCREEN_H - MN_TOP); lv_obj_set_pos(l, 0, MN_TOP);
+    lv_obj_set_size(l, SCREEN_W, SCREEN_H - MN_TOP - 14); lv_obj_set_pos(l, 0, MN_TOP);
     set_bg_opa(l, 0); set_border_width(l, 0); set_radius(l, 0); set_pad_all(l, 0); lv_obj_set_scrollbar_mode(l, 0);
     i32 y = 0; char b[TXT_MAX];
+    static const u8 order[MN_ROWS] = {1,2,3,6,8,7,0,4,5,9,10,11};
     for (u32 k = 0; k < MN_ROWS; k++) {
-        const u8 *row = (const u8 *)(APPLIST_TEMPLATE + 12u * k);
+        const u8 *row = (const u8 *)(APPLIST_TEMPLATE + 12u * order[k]);
         i32 win = *(const i16 *)(row + 2);
         if (row[0] < 1 || row[0] > 12 || win <= 0 || win > 0xa5 || win == WF_ID || win == MENU_ID) continue;
         lv_obj_t *lab; m->row[m->nrow] = mn_key(m, y, &lab, on_row); m->win[m->nrow++] = (i16)win;
-        char *p = put(b, ">> "); put_name(p, win); lv_label_set_text(lab, b);
+        put_name(b, win); lv_label_set_text(lab, b);
         y += MN_ROW_H + MN_GAP;
     }
     y += 10;

@@ -2,6 +2,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Rasterize the dashboard's JetBrains Mono glyph subsets for LVGL at native pixel sizes."""
 from pathlib import Path
+import struct
+import zlib
+from math import sin, cos, radians
+from fit3_rites_art import masks
 
 from PIL import Image, ImageDraw, ImageFont
 
@@ -9,13 +13,20 @@ ROOT = Path(__file__).resolve().parents[1]
 FONT = ROOT / 'build/fonts/JetBrainsMono.ttf'
 
 
-def generate():
+def generate(binary=False):
     digits = '0123456789'
     faces = [('TIME', 64, digits + ':-'), ('STEPS', 28, digits + ','),
-             ('VALUE', 26, digits + '~.-'), ('SMALL', 20, digits + ' :.%~-kmAMPJanFebMarAprMayJunJulAugSepOctNovDec')]
-    lines = ['/* Generated JetBrains Mono glyphs. License: third_party/JetBrainsMono-OFL.txt */']
+             ('VALUE', 26, digits + '~.:-'), ('SMALL', 20, digits + ' :.%~-kmAMPJanFebMarAprMayJunJulAugSepOctNovDec')]
+    normal = ''.join(map(chr, range(32,127)))+'°'
+    faces += [('MENU',17,normal), ('TITLE',18,normal), ('INFO',15,normal),
+              ('TIMER',46,digits+':'), ('WATCH',51,digits+':'), ('FRACTION',31,digits+'.'),
+              ('TEMP',56,digits+'-°'), ('TRACK',21,normal), ('FIND',23,'READYING OFL'),
+              ('TINY',13,digits+':-'), ('RITES',16,'/ RITESOFAC>'), ('ART',0,'')]
+    data = bytearray()
+    lines = ['/* Generated JetBrains Mono and RITES masks. See third_party/JetBrainsMono-OFL.txt. */']
+    records = []
     for name, size, chars in faces:
-        font = ImageFont.truetype(str(FONT), size)
+        font = ImageFont.truetype(str(FONT), size or 16)
         font.set_variation_by_axes([700])
         metrics, bitmap = [], []
         for ch in sorted(set(chars)):
@@ -25,15 +36,36 @@ def generate():
             if width and height:
                 image = Image.new('L', (width, height))
                 ImageDraw.Draw(image).text((-left, -top), ch, font=font, anchor='ls', fill=255)
+                # Keep the advance and baseline while removing fully transparent margins.
+                box = image.point(lambda value: value >> 4).getbbox()
+                if box:
+                    image = image.crop(box)
+                    width, height = image.size
+                    metrics[-1] = (ord(ch), round(font.getlength(ch)), width, height,
+                                   left + box[0], -top - box[3], len(bitmap))
                 pixels = image.tobytes() + b'\0'
                 bitmap.extend((pixels[i] & 0xf0) | (pixels[i+1] >> 4) for i in range(0, width * height, 2))
-        lines.append(f'static const SmoothGlyph {name}_METRICS[] = {{')
-        lines.extend('    {%s},' % ','.join(map(str, row)) for row in metrics)
-        lines.append('};')
-        lines.append(f'static const u8 {name}_PIXELS[] = {{')
-        lines.extend('    ' + ','.join(f'0x{x:02x}' for x in bitmap[i:i+20]) + ',' for i in range(0, len(bitmap), 20))
-        lines.append('};')
+        if name == 'ART':
+            for index, (key, image) in enumerate(masks()):
+                # Contiguous rows, MSB first, as required by LVGL's font renderer.
+                lines.append(f'#define ART_{key} {index+33}')
+                metrics.append((index+33,image.width,image.width,image.height,0,0,len(bitmap)))
+                bits = list(image.getdata()) + [0]*7
+                bitmap.extend(sum(bool(bits[i+k]) << (7-k) for k in range(8)) for i in range(0,image.width*image.height,8))
         asc = max(m[3] + m[5] for m in metrics)
         desc = max(-m[5] for m in metrics)
-        lines.append(f'static const SmoothFont UI_{name} = {{{{.glyph=smooth_glyph, .bitmap=smooth_bitmap, .line_height={asc+desc}, .base_line={desc}}}, {name}_METRICS, {name}_PIXELS, {len(metrics)}}};')
-    return '\n'.join(lines) + '\n'
+        start = len(data)
+        for row in metrics:
+            data.extend(struct.pack('<4B2bH',*row))
+        data.extend(bitmap)
+        if len(data)%2: data.append(0)
+        lines.append(f'#define FONT_{name} {len(records)}')
+        records.append((start,zlib.crc32(data[start:]),len(data)-start,len(metrics),asc+desc,desc,4 if size else 1))
+    lines.append('static const FontRecord FONT_RECORDS[] = {')
+    lines.extend('    {%s},' % ','.join(map(str,r)) for r in records)
+    lines.append('};')
+    lines.append('static const u8 tick_xy[61][2] = {')
+    for a in range(120,421,5):
+        lines.append('    {%d,%d},' % (120+round(96*cos(radians(a))),165+round(96*sin(radians(a)))))
+    lines.append('};')
+    return bytes(data) if binary else '\n'.join(lines) + '\n'

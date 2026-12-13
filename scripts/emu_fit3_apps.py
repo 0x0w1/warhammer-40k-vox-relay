@@ -1,0 +1,295 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Exercise the five AZA3 app constructors in a built image. No BLE or RTOS."""
+import os
+from functools import partial
+from pathlib import Path
+import struct
+import sys
+import tempfile
+from types import SimpleNamespace
+
+tk = Path(os.getenv("FIT3_TOOLKIT") or "~/src/fit3-toolkit").expanduser()
+sys.path[:0] = [str(tk / "src" / d) for d in ("firmware", "emu", "assets")]
+import fwd
+from lvlang import Lang
+from screenshot import Screen, children
+from probe_lvgl import A
+from rig import Rig
+
+APPS = {28: "MEDIA", 34: "FIND PHONE", 74: "WEATHER", 29: "TIMER", 77: "STOPWATCH"}
+INK = [0x74ff, 0xfbae, 0xedea, 0x6ed9, 0xd5b0, 0xc5f5]
+
+
+def exercise(image, lang, out, win, theme, stock=False):
+    s = Screen(str(image), str(image.parent))
+    s.seed_txt()
+    e = s.e
+    # Services unavailable outside the watch. Leave the app constructors,
+    # LVGL, stock input callbacks and all the loader functions executable.
+    for addr in (0x2c141054, 0x2c0cb598, 0x2c0ea3c8, 0x2c0ff4f8, 0x2c0cb698,
+                 0x2c140e74, 0x2c1098c0, 0x2c0eaeec, 0x2c1413e4, 0x2c1736da,
+                 0x2c173764, 0x2c0ff44c, 0x2c0ff15c, 0x2c0ff506, 0x2c0ff728,
+                 0x2c0ff5ac, 0x2c1736de):
+        e.hook(addr, lambda em: 0)
+
+    def memset(em):
+        if em.arg(2):
+            e.write(em.arg(0), bytes([em.arg(1) & 255]) * em.arg(2))
+        return em.arg(0)
+
+    def memcpy(em):
+        if em.arg(2):
+            e.write(em.arg(0), bytes(e.read(em.arg(1), em.arg(2))))
+        return em.arg(0)
+
+    e.hook(0x2c2bd8f8, memset)
+    e.hook(0x2c2980, memcpy)  # ROM copy used by the native preset formatter
+    e.hook(0x2c2138cc, lambda em: e.put_cstr(lang.string(em.arg(0))))
+    # Phone, timer store and local clock fixtures. No drawing or screen
+    # creation is stubbed. Execute the stock buttons in the packaged image.
+    active = False
+    def rtc(em):
+        if active:
+            e.write(em.arg(0)+8,struct.pack("<II",15,21))
+        return 0
+    weather = bytearray(580)
+    weather[29:34]=b"SEOUL"
+    weather[248:254]=b"+00:00"
+    weather[221]=2
+    struct.pack_into("<Ihhh",weather,224,21*3600,8,12,4)
+    weather[334]=4
+    for j in range(4):
+        struct.pack_into("<IBxh",weather,336+j*12,(22+j)*3600,2,(7,6,6,5)[j])
+    def read_weather(em):
+        if not active: return 0
+        e.write(em.arg(0),bytes(weather))
+        e.write(em.arg(3),b"\x01")
+        return 1
+    signals = []
+    volume = []
+    def service(addr):
+        def trace(em):
+            signals.append(addr)
+            return 0
+        return trace
+    for addr in (0x2c10e9fc,0x2c10ea78,0x2c1410b2,0x2c14109c,0x2c1410ce,0x2c0ff4d4,
+                 0x2c0ff560,0x2c173894,0x2c142584,0x2c224f2c,0x2c0e4484,0x2c224d3c):
+        e.hook(addr,service(addr))
+    e.hook(0x2c0e6f70,lambda em: 1)
+    e.hook(0x2c1410e4,lambda em: volume.append((em.arg(0),em.arg(1))) or 0)
+    e.hook(0x2c0cb8f4,rtc)
+    e.hook(0x2c1098dc,read_weather)
+    e.hook(0x2c109958,lambda em: 0)
+    e.hook(0x2c16e670,lambda em: em.arg(0)) # fixture city uses UTC
+    e.hook(0x2c0e6ef4,lambda em: int(active))
+    def read_timer(em):
+        record=bytearray(48)
+        struct.pack_into("<4IB",record,0,1,600,0,276,1)
+        e.write(em.arg(0),bytes(record))
+        return 1
+    e.hook(0x2c0ff506,read_timer)
+    save = struct.pack("<I4BI", 0x33465744, theme, theme % 2, 0, 0, 0)
+    store = SimpleNamespace(e=e, files={"/user/dw_face.sav": save}, writes=[])
+    for addr, fn in [(0x2c0c575c, Rig._fopen), (0x2c142dcc, Rig._fread), (0x2c142c24, Rig._fclose)]:
+        e.hook(addr, partial(fn, store))
+    if stock:
+        e.w32(0x200fb4e4 + 16*48 + 20, 0xd3a70001)
+    create = e.u32(0x2c3b4200 + win*48 + 28)
+    root = e.call((create | 0x20000000) & ~1, 0, 0, 0, 0, max_insns=30000000)
+    e.w32(0x200fb4e4 + win*48 + 16, root)
+    e.call(0x2c278d2c, root)
+
+    def labels():
+        overlay = children(e,root)[-1]
+        return {e.cstr(e.call(A["label_get_text"],x)).encode("latin1").decode("utf-8","replace")
+                for x in children(e,overlay) if e.u32(x)==A["label_class"]}
+
+    def check_header(stage):
+        e.call(0x2c2782a8,root)
+        s.tick += 35
+        e.call(0x2c28a46c,max_insns=120000000)
+        header = children(e, root)[-1]
+        items = children(e, header)
+        assert len(items) >= 3, (win, stage, [(hex(o),hex(e.u32(o))) for o in children(e,root)])
+        title, time = [e.cstr(e.call(A["label_get_text"], obj)) for obj in items[:2]]
+        assert title == APPS[win] and time == (("09:15" if theme % 2 else "21:15") if active else ("12:00" if theme % 2 else "00:00")), (title, time)
+
+        assert struct.pack("<H", INK[theme]) * 200 in s.fb[:256*44*2], (win, theme, stage)
+        if win == 29 and stage == "open":
+            presets = children(e, children(e, root)[1])[1:]
+            assert len(presets) == 12
+            for index, preset in enumerate(presets):
+                x, y, right, bottom = struct.unpack("<4i", e.read(preset + 20, 16))
+                assert (x, y, right-x+1, bottom-y+1) == (8+122*(index%2), 74+68*(index//2), 114, 60)
+        if stage=="active":
+            expected = {
+                28: {"Midnight Signal","Orbit Choir","01:48","03:45"},
+                34: {"RINGING","STOP"},
+                74: {"SEOUL","21:00","08°","CLOUDY","22:00","23:00","00:00","01:00","07°","05°"},
+                29: {"REMAINING","04:36","/ 10:00","CANCEL","PAUSE"},
+                77: {"RUNNING","03:42",".58","LAP 03","01:12.18","01:14.26","01:16.14","LAP","PAUSE"}
+            }[win]
+            assert expected <= labels(), (win,expected-labels())
+        if stage=="paused":
+            assert {"PAUSED","RESUME"} <= labels()
+        if stage=="resumed":
+            assert "PAUSE" in labels()
+        s.png(str(out / f"{win}-{theme}-{stage}.png"), 1)
+
+    if not stock:
+        s.show(root)
+        check_header("open")
+        active=True
+        def is_picker(): return e.u32(children(e,root)[1])==0x2c32ae74
+        def tap(key):
+            overlay = children(e,root)[-1]
+            obj=next(x for x in children(e,overlay) if e.u32(x+16)==key and e.u32(x+36)&2)
+            e.call(A["event_send"],obj,4,0,max_insns=30000000)
+            s.settle(4)
+        if win==28:
+            p=e.u32(0x2011624c)
+            e.write(p+64,b"\x03")
+            e.write(p+676,b"\x01")
+            e.write(p+72,struct.pack("<QQ",225000,108000))
+            e.write(p+88,b"Midnight Signal\0")
+            e.write(p+152,b"Orbit Choir\0")
+            e.w32(p+220,16)
+            e.w32(p+228,10)
+            s.settle()
+        if win==34:
+            tap(1)
+            assert 0x2c10e9fc in signals, signals
+        if win==74:
+            s.tick+=60000
+            s.settle(4)
+        if win in (29, 77):
+            nodes = children(e, root)
+            button = children(e, nodes[1])[7] if win == 29 else nodes[2]
+            for event in ([4, 7] if win == 29 else [4]):
+                e.call(A["event_send"], button, event, 0, max_insns=30000000)
+            s.settle()
+            assert e.u32(children(e, root)[2]) == (0x2c388d08 if win == 29 else 0x2c32ae74)
+            assert len(children(e, root)) > 5
+            if win==29:
+                assert e.u32(0x201151e8) == 600, e.u32(0x201151e8)
+                e.w32(0x201151ec,276)
+            if win==77:
+                e.write(0x20115258+12,struct.pack("<III",76140,150400,222580))
+                e.write(0x20115258+248,b"\x03")
+                e.w32(0x20115258,222580)
+            s.settle()
+        check_header("active")
+        if win==34:
+            tap(1)
+            assert 0x2c10ea78 in signals,signals
+        if win==28:
+            tap(7)
+            tap(8)
+            assert volume==[(1,9),(1,11)],volume
+            for key in [3,1,4]: tap(key)
+            assert all(x in signals for x in (0x2c1410b2,0x2c14109c,0x2c1410ce)),signals
+            e.write(p+88,"한글 제목 테스트".encode()+b"\0")
+            e.w32(p+80,109000)
+            s.settle()
+            assert {"한글 제목 테스트", "01:49"} <= labels(),labels()
+        if win==74 and theme==0:
+            # Exercise both icon sizes through the same stock record refresh.
+            cases = [(0,"CLEAR"), (1,"PARTLY CLOUDY"), (2,"CLOUDY"),
+                     (4,"RAIN"), (13,"SNOW"), (20,"HAIL")]
+            for i,(kind,desc) in enumerate(cases + cases[:2]):
+                day = int(i < 6)
+                weather[221],weather[264] = kind,day
+                hour = 9 if day else 21
+                struct.pack_into("<I",weather,224,hour*3600)
+                for j in range(4):
+                    start=336+12*j
+                    struct.pack_into("<IB",weather,start,(hour+j+1)*3600,cases[(i+j)%6][0])
+                    weather[start+8]=day
+                s.tick+=60000
+                s.settle(4)
+                check_header(f"weather-{i}")
+                assert desc in labels(), (kind,labels())
+            print("PASS weather conditions and night variants")
+        if win==74:
+            tap(6)
+            assert e.u32(children(e,root)[-1]+36)&1
+        if win==29:
+            e.w32(0x201151ec,275)
+            s.settle()
+            assert "04:35" in labels()
+        if win==77:
+            e.w32(0x20115258,224020)
+            s.settle(2)
+            assert {"03:44",".02"} <= labels()
+        if win in (29,77):
+            tap(1)
+            check_header("paused")
+            tap(1)
+            check_header("resumed")
+            if win==77:
+                tap(2)
+                assert e.read(0x20115258+248,1)==b"\x04"
+                tap(1)
+                tap(2)
+                assert e.u32(0x20115258)==0
+            if win==29:
+                tap(2)
+                assert 0x2c0ff560 in signals and is_picker(), signals
+    else:
+        for obj in children(e, root):
+            labels = [e.cstr(e.call(A["label_get_text"], c)) for c in children(e, obj)
+                      if e.u32(c) == A["label_class"]]
+            assert APPS[win] not in labels, "custom header in stock mode"
+    e.call(0x2c27b164, root, max_insns=30000000)
+    print("PASS", APPS[win], "stock" if stock else theme, flush=True)
+
+
+def check_routes(image):
+    """Exercise real RITES row callbacks; capture only the WM dispatch."""
+    s = Screen(str(image), str(image.parent))
+    e = s.e
+    s.seed_txt()
+    e.hook(0x2c0c575c, lambda em: 0xfffffffe)
+    e.hook(0x2c1423f8, lambda em: 0)
+    sent = []
+    e.hook(0x2c225ddc, lambda em: sent.append((em.arg(0),em.arg(1))) or 0)
+    menu = e.call(0x2c210898,0,0,0,0,max_insns=30000000)
+    e.w32(0x200fb4e4+7*48+16,menu)
+    rows = children(e,children(e,menu)[2])
+    expected = dict(APPS)
+    expected.update({144:"ALARM",8:"HEALTH",78:"CALENDAR",54:"SETTINGS",43:"WORLD CLOCK",
+                     71:"CAMERA",140:"CALCULATOR"})
+    for index,(win,title) in enumerate(expected.items()):
+        row = rows[index]
+        lab = children(e,row)[-1]
+        assert e.cstr(e.call(A["label_get_text"],lab))==title
+        e.call(0x2c210954,0,0,0,0)
+        for _ in range(2):
+            e.call(A["event_send"],row,7,0)
+        assert len(sent)==index+1 and sent[-1]==(2,win), (title,sent)
+    e.call(0x2c27b164,menu)
+    print("PASS 12 RITES routes with duplicate taps suppressed")
+
+
+def main(pkg, out):
+    package = fwd.Package.load(pkg)
+    lang = Lang(package.raw("/nand/system/font/language_en_rUS.res"))
+    out = Path(out)
+    out.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory() as folder:
+        image = Path(folder) / "main.bin"
+        (image.parent / "dw_ui.bin").write_bytes(package.raw("/nand/system/image/dw_ui.bin"))
+        (image.parent / "dw_hg.bin").write_bytes(package.raw("/nand/system/image/dw_hg.bin"))
+        image.write_bytes(package.raw(fwd.MAIN))
+        check_routes(image)
+        windows = [int(x) for x in os.environ["WINS"].split()] if "WINS" in os.environ else APPS
+        for theme in range(6):
+            for win in windows:
+                exercise(image, lang, out, win, theme)
+        for win in windows:
+            exercise(image, lang, out, win, 0, True)
+
+
+if __name__ == "__main__":
+    main(*sys.argv[1:])

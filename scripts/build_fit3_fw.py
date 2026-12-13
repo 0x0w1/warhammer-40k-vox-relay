@@ -423,6 +423,15 @@ def build(stock, out, tk, windows, bluetooth_patches, allow_ext, analyze, langua
             if orig[offset:offset + 4] != encode_bl(site, 0x2c225198):
                 sys.exit("unexpected stock popup request at %#x" % site)
             raw[offset:offset + 4] = encode_bl(site, syms["message_popup"])
+    if 0x07 in windows:
+        # Replace only the create slots. All stock event and teardown slots stay intact.
+        for win, old, name in ((0x1c, 0x0c1d9095, "media"), (0x22, 0x0c1f1275, "find"),
+                               (0x4a, 0x0c1712cd, "weather"), (0x1d, 0x0c177279, "timer"),
+                               (0x4d, 0x0c181d11, "stopwatch")):
+            offset = bp.at(bp.WINDOW_TABLE + win * 0x30 + 0x1c)
+            if u32(orig, offset) != old:
+                sys.exit("unexpected stock %s constructor" % name)
+            struct.pack_into("<I", raw, offset, (syms[name + "_create"] & 0xffffff) | 0x0c000001)
     lend = bp.FREE_START + len(loader)
     if lend > bp.FREE_END: sys.exit("the loader (%d bytes) does not fit the free flash (%d bytes)" % (len(loader), bp.FREE_END - bp.FREE_START))
     if len(loader) > LOADER_MAX:
@@ -440,6 +449,11 @@ def build(stock, out, tk, windows, bluetooth_patches, allow_ext, analyze, langua
         sys.exit("refused: %s" % e)
     kept = sorted(path.rsplit("/", 1)[1] for path in p.paths() if LANG_RE.match(path))
     print("language packs: %d kept (%s), %d emptied to free their room on the watch, %d -> %d bytes of components" % (len(kept) - len(dropped), ", ".join(k for k in kept if "/nand/system/font/" + k not in dropped), len(dropped), before, sum(len(z) for z in p.zips)))
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import gen_fit3_dashboard_font as ui
+    if (ui.ROOT / "fit3/fw/dashboard-font.h").read_text() != ui.generate():
+        sys.exit("stale font offsets: run scripts/gen_fit3_fonts.py")
+    add_file(p, "/nand/system/image/dw_ui.bin", ui.generate(binary=True))
     add_file(p, "/nand/system/image/dw_hg.bin", open(HG_BLOB, "rb").read())   # always: the log shows Hangul with it
     if fx:
         n, raw_bytes = add_fx(p, fx_themes)
