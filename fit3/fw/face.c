@@ -594,11 +594,6 @@ static void on_key(lv_event_t *e) {
     }
     show_mode(s); render(s);
 }
-static void on_clock(lv_event_t *e) {                                           /* tap the time: 12 h <-> 24 h */
-    Face *s = (Face *)lv_event_get_user_data(e);
-    if (lv_event_get_code(e) != EV_CLICKED) return;
-    s->clock12 ^= 1; s->now = lv_tick_get(); motor_once(1, 1); settings_save(s); place_clock(s); render(s);
-}
 /* ================= clock tick ================= */
 static void tick(lv_timer_t *tm) {
     Face *s = (Face *)timer_user_data(tm);
@@ -654,10 +649,7 @@ static Face *face_create(lv_obj_t *root) {
     s->date = mk_text(root, 10, 5, 158, &UI_SMALL.f, WHITE_INK, ALIGN_LEFT, "");
     s->clock = mk_text(root, 0, 0, 195, &UI_TIME.f, WHITE_INK, ALIGN_LEFT, "");
     s->ampm = mk_text(root, 0, 0, 34, F_LABEL, WHITE_INK, ALIGN_LEFT, "");
-    lv_obj_add_flag(s->clock, FL_CLICKABLE); lv_obj_add_event_cb(s->clock, on_clock, 0, s);
-    lv_obj_add_flag(s->ampm, FL_CLICKABLE); lv_obj_add_event_cb(s->ampm, on_clock, 0, s);
     s->seconds = mk_text(root, 207, 253, 39, &UI_SMALL.f, WHITE_INK, ALIGN_RIGHT, "");
-    lv_obj_add_flag(s->seconds, FL_CLICKABLE); lv_obj_add_event_cb(s->seconds, on_clock, 0, s);
     s->battery = frame_box(root, 0, 7, 19, 11, WHITE_INK, 1);
     s->bat_cap = mk_box(root, 0, 10, 3, 5, 0, WHITE_INK);
     s->bat_fill = mk_box(s->battery, 1, 1, 1, 7, 0, WHITE_INK);

@@ -7,7 +7,7 @@ own LVGL) and checks what it draws:
   - the dossier: helmet title, the date in the Korean form (system language 28), the time, the battery
   - a Hangul notification: text-only delivery, the log rows wrapped between words, every Hangul character of both lines found on screen pixel for
     pixel (Fusion Pixel 12px Monospaced KR at native size, fit3/fw/fonts.h) in the colour of its line
-  - a tap on the time switches to 12 h (AM/PM); another language gives "Dec. 10. 2026"; the CHRONO and TALLY modes
+  - RITES changes the clock format; tapping the time keeps it; another language gives "Dec. 10. 2026"; the CHRONO and TALLY modes
 Writes pictures of the screen into outdir.
 
     FIT3_TOOLKIT=~/src/fit3-toolkit ~/src/fit3-toolkit/local/venv/bin/python -I scripts/emu_fit3_face.py stock-aza3.bin [outdir [built-package.bin]]     # make fit3-fw-emu STOCK=...
@@ -254,10 +254,24 @@ def main(argv):
     check(visible(by_text(LINES[0])) and not visible(dashboard[0]), "terminal stays open after tap and LCD wake")
     reset_home()
     check(all(visible(o) for o in dashboard) and not by_text(LINES[0]), "reset clears messages and restores dashboard")
-    click(by_text("21:15")); run(2)
-    check(pulses == [(1, 1)], "clock tap retains one haptic pulse respecting user settings")
-    L = set(labels().values())
-    check("PM" in L and "09:15" in L, "clock tap changes 21:15:30 to 09:15:30 PM")
+    for text in ("21:15", ":30"):
+        click(by_text(text))
+    run(2)
+    check(by_text("21:15") and not pulses, "24-hour time taps preserve the format without vibration")
+    menu = e.call(0x2c210898, 0, 0, 0, 0, max_insns=400_000_000)
+    def menu_key(text):
+        label = next(o for o in walk(menu) if e.u32(o)==A["label_class"]
+                     and e.cstr(e.call(A["label_get_text"],o))==text)
+        return next(o for o in walk(menu) if label in children(e,o))
+    click(menu_key("CLOCK: 24H"))
+    e.call(0x2c1dc4b4, 0, 0, 0, 0); run(2)
+    check(by_text("PM") and by_text("09:15"), "RITES switches to 12-hour time")
+    before_taps = len(pulses)
+    for text in ("09:15", ":30", "PM"):
+        click(by_text(text))
+    run(2)
+    check(by_text("PM") and by_text("09:15") and len(pulses) == before_taps,
+          "12-hour time and period taps preserve the format without vibration")
     e.write(SYS_LANG, bytes([7])); run(2)                                       # language_en_rUS
     check("Dec. 10. 2026" in set(labels().values()), "another system language: Dec. 10. 2026")
     redraw(); s.png(os.path.join(out, "face-en-12h.png"), 2)
@@ -277,11 +291,6 @@ def main(argv):
     def helmet_is(index):
         return any(e.u32(o) == A["img_class"] and "/dw_h%d" % index in e.cstr(e.call(0x2c29109c, o))
                    for o in walk(scr))
-    menu = e.call(0x2c210898, 0, 0, 0, 0, max_insns=400_000_000)
-    def menu_key(text):
-        label = next(o for o in walk(menu) if e.u32(o)==A["label_class"]
-                     and e.cstr(e.call(A["label_get_text"],o))==text)
-        return next(o for o in walk(menu) if label in children(e,o))
     helmets = ("ASSAULT", "VANGUARD", "HEAVY", "GREY KNIGHT", "STEEL CHAOS", "SKULL")
     for index in range(6):
         if index:
