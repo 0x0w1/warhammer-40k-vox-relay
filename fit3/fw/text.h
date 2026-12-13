@@ -17,7 +17,7 @@ static u32 tx_len(u8 c) { return c < 0xc0u ? 1u : c < 0xe0u ? 2u : c < 0xf0u ? 3
 static int tx_hangul(u32 cp) { return cp - 0xac00u < 11172u || cp - 0x3131u < 51u; }
 static u32 tx_cw(u8 c) { return tx_len(c) == 3 ? TX_CW_HANGUL : TX_CW_ASCII; }   /* the text only holds ASCII and 3-byte Hangul */
 
-/* notification text -> the log: ASCII in upper case, a line break kept, other control characters as spaces, Hangul kept, anything else '?'.
+/* notification text -> the log: ASCII as received, a line break kept, other control characters as spaces, Hangul kept, anything else '?'.
  * At most maxw pixels and n - 1 bytes; never cuts a character. */
 static char *tx_convert(char *d, const u8 *src, u32 max, u32 n, u32 maxw) {
     u32 i = 0, o = 0, w = 0;
@@ -25,7 +25,7 @@ static char *tx_convert(char *d, const u8 *src, u32 max, u32 n, u32 maxw) {
         u8 c = src[i];
         if (c < 0x80) {
             if (o + 1 >= n) break;
-            d[o++] = (char)(c == '\n' ? '\n' : c < 32 ? ' ' : (c >= 'a' && c <= 'z') ? c - 32 : c); i++; w += TX_CW_ASCII; continue;
+            d[o++] = (char)(c == '\n' ? '\n' : c < 32 ? ' ' : c); i++; w += TX_CW_ASCII; continue;
         }
         if (c >> 4 == 0xe && i + 2 < max && (src[i + 1] & 0xc0) == 0x80 && (src[i + 2] & 0xc0) == 0x80) {
             u32 cp = (c & 15u) << 12 | (src[i + 1] & 63u) << 6 | (src[i + 2] & 63u);

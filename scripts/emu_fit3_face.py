@@ -24,8 +24,8 @@ WF_CREATE = 0x2c1dc250                                             # window 0x02
 TIMER_HANDLER, INVALIDATE = 0x2c28a46c, 0x2c2782a8
 SYS_LANG = 0x200fafe0
 ACC0, FG0 = 0xf77c, 0x9cf4                                         # newest and older notification ink
-TITLE, TEXT = "엄마", "밥 먹었니? 똠얌꿍 뷁 ㅋㅋ ok"                   # 똠 and 뷁 are not in KS X 1001: only a font with all 11,172 syllables has them
-LINES = ["엄마: 밥 먹었니? 똠얌꿍 뷁", "ㅋㅋ OK"]
+APP_NAME, TEXT = "카카오톡", "밥 먹었니? 똠얌꿍 뷁 ㅋㅋ ok"                   # 똠 and 뷁 are not in KS X 1001: only a font with all 11,172 syllables has them
+LINES = ["카카오톡: 밥 먹었니? 똠얌꿍", "뷁 ㅋㅋ ok"]
 
 
 def sh(*a): return subprocess.run(a, check=True, capture_output=True, text=True).stdout
@@ -131,11 +131,12 @@ def main(argv):
         records = inbox.get(group, [])
         e.write(count, bytes([len(records)]))
         if index >= len(records): return 0
-        seq, title, body = records[index]
+        seq, app_name, body = records[index]
+        title = "Sender"
         rec = bytearray(0x568)
         struct.pack_into("<I", rec, 0x118, group)
         struct.pack_into("<I", rec, 0x124, seq)
-        for offset, value in ((0x1b8, title), (0x25a, body)):
+        for offset, value in ((0x1b8, title), (0x25a, body), (0x47c, app_name)):
             data = value.encode()
             rec[offset:offset + len(data)] = data
         e.write(buf, rec)
@@ -222,12 +223,12 @@ def main(argv):
     check(by_text("83") and by_text("0") and by_text("99,999") and by_text("75.0"), "live HR, valid zero stress and five-digit daily steps")
     health(72, 1002, 38); run(18)
     check(not pulses, "startup text and existing inbox are silent")
-    inbox[group_id].append((777, TITLE, TEXT)); n0 = len(opened)
+    inbox[group_id].append((777, APP_NAME, TEXT)); n0 = len(opened)
     run(200)
     check(not any(n.startswith("dw_n") for n in opened[n0:]), "default delivery types directly in VOX")
     redraw(); s.png(os.path.join(out, "notification.png"), 2)
     L = set(labels().values())
-    for t in LINES: check(t in L, "log row %r (rows: %r)" % (t, [x for x in L if "엄마" in x or "뷁" in x]))
+    for t in LINES: check(t in L, "log row %r (rows: %r)" % (t, [x for x in L if "카카오톡" in x or "뷁" in x]))
     check(any(t == "21:15" and not (e.u32(o + 0x24) & 1) for o, t in labels().items()),
           "visible log header has the time of the notification")
     for line, color in ((LINES[0], FG0), (LINES[1], ACC0)):                       # the first line is now the older one (FG), the second the newest (ACC)
@@ -368,6 +369,10 @@ def main(argv):
     check(requests == [popup], "turning hiding off forwards the stock message popup")
     lcd(0); run(30)
     check(by_text("APP: POPUP"), "forwarded notification remains in VOX history")
+    inbox[group_id].append((782, "", "Mixed Case"))
+    inbox[group_id].append((783, "Mail", ""))
+    lcd(0); run(50)
+    check(by_text("App: Mixed Case") and by_text("Mail: Sender"), "missing app label and title-only messages use distinct fallbacks")
     click(menu_key("HIDE APP POPUPS: OFF")); lcd(0)
     e.call(target, *popup)
     check(requests == [popup], "re-enabling hiding blocks the next request")

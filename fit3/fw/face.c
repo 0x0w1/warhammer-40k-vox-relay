@@ -35,6 +35,8 @@
 #define NOTICE_SEQ 0x124
 #define NOTICE_TITLE 0x1b8
 #define NOTICE_TEXT 0x25a
+#define NOTICE_APP_NAME 0x47c
+#define NOTICE_ICON 0x4fe
 #define NOTICE_GROUP_ID 0x118
 #define TICK_MS 50
 #define SCAN_MS 5000
@@ -304,10 +306,13 @@ static u32 text_hash(u32 h, const u8 *text, u32 size) {
 }
 
 static void queue_notice(Face *s) {
-    char *b = tx_convert(s->tmp, s->rec + NOTICE_TITLE, 0xa2, 40, 15 * TX_CW_ASCII);
+    char *b = tx_convert(s->tmp, s->rec + NOTICE_APP_NAME, NOTICE_ICON - NOTICE_APP_NAME, 40, 15 * TX_CW_ASCII);
+    if (b == s->tmp) b = put(b, SYS_LANG == LANG_KO ? "앱" : "App");
     for (char *q = s->tmp; q < b; q++) if (*q == '\n') *q = ' ';
     *b++ = ':'; *b++ = ' ';
-    tx_convert(b, s->rec + NOTICE_TEXT, 0x222, (u32)(s->tmp + sizeof s->tmp - b), TX_QUEUE * TX_LINE_W);
+    u32 offset = s->rec[NOTICE_TEXT] ? NOTICE_TEXT : NOTICE_TITLE;
+    u32 end = offset == NOTICE_TEXT ? NOTICE_APP_NAME : NOTICE_TEXT;
+    tx_convert(b, s->rec + offset, end - offset, (u32)(s->tmp + sizeof s->tmp - b), TX_QUEUE * TX_LINE_W);
     tx_wrap(&s->q, s->tmp, 1);
 }
 

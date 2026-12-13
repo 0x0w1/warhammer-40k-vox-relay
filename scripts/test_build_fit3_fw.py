@@ -410,10 +410,10 @@ class Wrap(unittest.TestCase):
 
     def test_words_stay_whole(self):
         (a, b, c, d) = self.lines("!엄마\t밥 먹었니? 똠얌꿍 뷁 ㅋㅋ ok", "!Kakao\tHello world this is a long message\nsecond line", ">VOX LINK UP", "!a\nb\t  x  \n\n y")
-        self.assertEqual(a, ["엄마: 밥 먹었니? 똠얌꿍 뷁", "ㅋㅋ OK"])
-        self.assertEqual(b, ["KAKAO: HELLO WORLD THIS", "IS A LONG MESSAGE", "SECOND LINE"])
+        self.assertEqual(a, ["엄마: 밥 먹었니? 똠얌꿍 뷁", "ㅋㅋ ok"])
+        self.assertEqual(b, ["Kakao: Hello world this", "is a long message", "second line"])
         self.assertEqual(c, ["> VOX LINK UP"])
-        self.assertEqual(d, ["A B: X", "Y"])
+        self.assertEqual(d, ["a b: x", "y"])
 
     def test_long_words_are_cut_at_the_line_end(self):
         (a, b) = self.lines("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123", "가나다라마바사아자차카타파하가나다")
