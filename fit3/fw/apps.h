@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
- * R390XXU0AZA3 only. The window manager still owns all five applications.
+ * R390XXU0AZA3 only. The window manager still owns the applications.
  * Read their live view models, and deliver taps to the original controls.
  * A tap on the heading reveals the original page (including secondary actions).
  */
@@ -10,26 +10,31 @@
 #define MODEL(addr) (*(u8 *volatile *)(addr))
 #define WORD(p,n) (*(const u32 *)((p)+(n)))
 #define NODE(p,n) (*(lv_obj_t **)((p)+(n)))
-enum { APP_MEDIA, APP_FIND, APP_WEATHER, APP_TIMER, APP_STOPWATCH };
+enum { APP_MEDIA, APP_FIND, APP_WEATHER, APP_TIMER, APP_STOPWATCH,
+       APP_WORLD, APP_CALC, APP_CALENDAR, APP_CAMERA, APP_HEALTH, APP_SETTINGS, APP_ALARM };
 enum { OBJ_CLASS=0x2c32ae74, LABEL_CLASS=0x2c388a94, IMAGE_CLASS=0x2c388b94,
        BUTTON_CLASS=0x2c388b5c, ARC_CLASS=0x2c388d08 };
 enum { CHILD_CREATED=35, CHILD_DELETED=36, SHORT_TAP=4 };
-enum { PRIMARY=1, SECONDARY, PREVIOUS, NEXT, VOLUME, ORIGINAL, QUIETER, LOUDER };
+enum { PRIMARY=1, SECONDARY, PREVIOUS, NEXT, VOLUME, ORIGINAL, QUIETER, LOUDER, LAP_VIEW };
 #define STOP_DATA ((const u8 *)0x20115258)
 #define WEATHER_BYTES 580
 typedef struct {
     lv_obj_t *root, *header, *clock, *value[8], *dial[61];
     lv_timer_t *timer;
-    SmoothFont fonts[FONT_ART+1];
+    SmoothFont fonts[FONT_UTILITY+1];
     u16 ink, dim, dark;
-    u8 app, changed, building, clock12, original;
+    u8 app, changed, building, clock12, original, root_scroll, timer_skin, history;
+    int month; u32 selected;
     u32 state, refreshed, progress, level;
     char time[6], cache[8][80];
     PixFont korean; HgReader hg;
 } AppSkin;
 
 static u16 shade(u16 c,u32 factor) {
-    return ((((c&0xf81fu)*factor)>>8)&0xf81f) | ((((c&0x7e0u)*factor)>>8)&0x7e0);
+    /* Keep the discarded low bits of red out of the blue channel. */
+    return (((c>>11)*factor>>8)<<11) |
+           (((((c>>5)&63u)*factor)>>8)<<5) |
+           (((c&31u)*factor)>>8);
 }
 static u32 widget_class(lv_obj_t *o) { return o ? *(const u32 *)o : 0; }
 static int is_widget(lv_obj_t *parent, u32 index, u32 type) {
@@ -39,21 +44,44 @@ static void passive(lv_obj_t *o) {
     lv_obj_clear_flag(o, FL_CLICKABLE | FL_SCROLLABLE);
 }
 static u8 *model(AppSkin *a) {
+    if (a->app>=APP_WORLD) return (u8 *)a->root;
     static const u32 ptrs[]={0x2011624c,0x201169a4,0x201150d8,0x20115134,0x20115358};
     u8 *p=MODEL(ptrs[a->app]);
     return p && NODE(p,0)==a->root ? p : 0;
 }
+#include "signal.h"
 static void native_page(AppSkin *a) {
+    if(a->original) return;
     a->original=1;
+    if(a->app==APP_STOPWATCH || (a->app==APP_TIMER && !a->timer_skin))
+        system_theme((u32)a->root,EDIT);
     show(a->header,0);
+    if(a->root_scroll) lv_obj_add_flag(a->root,FL_SCROLLABLE);
     lv_timer_pause(a->timer);
 }
+/* Native start lives after the lap list on reset, before it on first open. */
+static lv_obj_t *watch_start(lv_obj_t *r) {
+    if (STOP_DATA[8]) return 0;
+    for (int i=2;i<=3;i++) {
+        if (!is_widget(r,i,OBJ_CLASS)) continue;
+        lv_obj_t *o=app_child(r,i);
+        if (app_count(o)==1 && is_widget(o,0,LABEL_CLASS)) return o;
+    }
+    return 0;
+}
+static void utility_tap(AppSkin *,u32);
 static void app_tap(lv_event_t *e) {
     AppSkin *a=lv_event_get_user_data(e);
     u32 key=(u32)USER_DATA(lv_event_get_target(e));
     if (key==ORIGINAL) { native_page(a); return; }
     u8 *p=model(a);
     if (!p || a->changed) return;
+    if(a->app==APP_STOPWATCH && key==LAP_VIEW) {
+        a->history=!a->history;
+        a->changed=1;
+        return;
+    }
+    if (a->app>=APP_WORLD) { utility_tap(a,key); return; }
     lv_obj_t *target=0;
     u32 event=SHORT_TAP;
     switch (a->app) {
@@ -72,8 +100,12 @@ static void app_tap(lv_event_t *e) {
         if (key==VOLUME) native_page(a); /* the volume slider is a separate native panel */
         break;
     case APP_FIND: target=NODE(p,4); event=EV_CLICKED; break;
-    case APP_TIMER: target=NODE(p,key==PRIMARY?136:132); event=EV_CLICKED; break;
+    case APP_TIMER:
+        if(key==10 && !*(volatile u32 *)0x201151dc) return;
+        target=NODE(p,key==10?112:key==PRIMARY?136:132);
+        event=EV_CLICKED; break;
     case APP_STOPWATCH:
+        if (key==10) { target=watch_start(a->root); break; }
         if (STOP_DATA[8]==1) target=NODE(p,key==PRIMARY?20:16);
         if (STOP_DATA[8]==2) target=NODE(p,key==PRIMARY?28:24);
         break;
@@ -96,10 +128,16 @@ static lv_obj_t *box(AppSkin *a,int x,int y,int w,int h,u16 c) {
     lv_obj_t *o=mk_box(a->header,x,y,w,h,0,c);
     passive(o); return o;
 }
-static lv_obj_t *label(AppSkin *a,int x,int y,int w,int id,u16 color,int align,const char *text) {
+/* Keep repeated label calls in four registers. Both coordinates are signed
+ * so long scrolling lists and icons crossing the edge retain their positions. */
+#define label(a,x,y,w,id,c,align,text) packed_label(a,(u16)(x)|((u32)(y)<<16), \
+    (u16)(c)|((u32)((w)-1)<<16)|((u32)(id)<<24)|((u32)(align)<<30),text)
+static lv_obj_t *packed_label(AppSkin *a,u32 xy,u32 style,const char *text) {
+    int x=(short)xy,y=(int)xy>>16,w=1+(u8)(style>>16),id=(style>>24)&63,align=style>>30;
+    u16 color=style;
     VFont *f=&a->fonts[id].f;
     lv_obj_t *o=mk_text(a->header,x,y-f->line_height/2,w,f,color,align,text);
-    if (id!=FONT_ART) {
+    if (id!=FONT_ART && id!=FONT_UTILITY) {
         lv_obj_set_size(o,w,f->line_height);
     }
     passive(o);
@@ -140,11 +178,11 @@ static void presets(AppSkin *a) {
             lv_obj_t *item=app_child(list,i);
             if (widget_class(item)==LABEL_CLASS) set_text_color(item,a->ink);
             if (i && widget_class(item)==IMAGE_CLASS && is_widget(item,0,LABEL_CLASS) && is_widget(item,1,LABEL_CLASS)) {
-                app_align(item,8+122*((i-1)%2),30+68*((i-1)/2));
-                lv_obj_set_size(item,114,60);
+                app_align(item,8+122*((i-1)%2),24+54*((i-1)/2));
+                lv_obj_set_size(item,114,48);
                 app_button(item,a);
                 app_align(app_child(item,0),0,4);
-                app_align(app_child(item,1),0,33);
+                app_align(app_child(item,1),0,24);
                 for (int j=0;j<2;j++) {
                     lv_obj_t *label=app_child(item,j);
                     lv_obj_set_width(label,112);
@@ -236,6 +274,42 @@ static void media_values(AppSkin *a,u8 *p) {
         for (u32 i=0;i<16;i++) set_bg_color(a->dial[i],i<level?a->ink:a->dim);
     }
 }
+/* Retain the AZA3 rollers and start target. They own the duration, disabled
+ * state, wheel gestures and timer service calls. */
+static void wheel_changed(lv_event_t *e) {
+    /* A partial roller redraw may expose the old preset list on the
+       second display buffer. Invalidate both the wheel and its page. */
+    F(0x2c2782a8,void,(lv_obj_t *))(lv_event_get_user_data(e));
+}
+static void timer_editor(AppSkin *a,lv_obj_t *r) {
+    if(!is_widget(r,9,OBJ_CLASS) || !is_widget(r,0,LABEL_CLASS)) return;
+    for(int j=1;j<=3;j++)
+        if(!is_widget(r,j,0x2c388b1c) || !is_widget(r,j+3,LABEL_CLASS)) return;
+    lv_obj_t *title=app_child(r,0);
+    lv_label_set_text(title,"SET TIMER");
+    set_text_font(title,&a->fonts[FONT_MENU].f);
+    app_align(title,8,22); lv_obj_set_width(title,240); set_text_align(title,ALIGN_CENTER);
+    for(int j=0;j<3;j++) {
+        int x=26+71*j;
+        lv_obj_t *wheel=app_child(r,j+1), *unit=app_child(r,j+4);
+        lv_label_set_text(unit,j==0?"HRS":j==1?"MIN":"SEC");
+        app_align(unit,x,98); lv_obj_set_width(unit,62); set_text_align(unit,ALIGN_CENTER);
+        set_text_font(unit,&a->fonts[FONT_INFO].f); set_text_color(unit,a->ink);
+        lv_obj_add_event_cb(wheel,wheel_changed,28,r);
+        set_text_font(wheel,&a->fonts[FONT_TRACK].f);
+        set_text_color(wheel,MUTED);
+        F(0x2c27d6d8,void,(lv_obj_t *,int,u32))(wheel,32,0);
+        F(0x2c27d69a,void,(lv_obj_t *,u16,u32))(wheel,WHITE_INK,0x40000);
+        F(0x2c27d6c4,void,(lv_obj_t *,const void *,u32))(wheel,&a->fonts[FONT_FRACTION].f,0x40000);
+        app_align(wheel,x,119); lv_obj_set_size(wheel,62,156);
+    }
+    show(app_child(r,7),0); show(app_child(r,8),0);
+    lv_obj_t *start=app_child(r,9);
+    app_align(start,15,333); lv_obj_set_size(start,226,48);
+    action(a,start,10);
+    set_radius(start,8); set_bg_color(start,a->ink); set_bg_opa(start,255);
+    passive(mk_text(start,0,15,226,&a->fonts[FONT_TITLE].f,PAPER,ALIGN_CENTER,"START"));
+}
 static void skin_timer(AppSkin *a,u8 *p) {
     int paused=!p[576];
     for (int i=0;i<=60;i++) a->dial[i]=art(a,tick_xy[i][0],tick_xy[i][1],ART_TICK0+i,a->dim);
@@ -248,7 +322,9 @@ static void skin_timer(AppSkin *a,u8 *p) {
 }
 static void timer_values(AppSkin *a,u8 *p) {
     u32 total=WORD(p,564), left=*(volatile u32 *)0x201151ec;
-    if (!total || left>total) return;
+    /* AZA3 primes a 600 s countdown with 601 until its first tick. */
+    if (!total) return;
+    if (left>total) left=total;
     char b[16]; duration(b,left);
     TXT(a->value[0],a->cache[0],b);
     u32 progress=left?1+60*left/total:0;
@@ -259,6 +335,58 @@ static void timer_values(AppSkin *a,u8 *p) {
 static char *lap_text(char *b,u32 ms) {
     return put2(put(duration(b,ms/1000),"."),ms/10%100);
 }
+static void watch_ready(AppSkin *a) {
+    label(a,15,75,125,FONT_INFO,a->ink,ALIGN_LEFT,"READY");
+    label(a,148,75,93,FONT_INFO,MUTED,ALIGN_RIGHT,"LAP 00");
+    label(a,28,125,156,FONT_WATCH,WHITE_INK,ALIGN_LEFT,"00:00");
+    label(a,176,134,57,FONT_FRACTION,a->ink,ALIGN_RIGHT,".00");
+    for(int i=0;i<21;i++){
+        int h=i%5?6:15;
+        box(a,17+11*i,205-h,2,h,i?a->dim:a->ink);
+    }
+    lv_obj_t *start=box(a,12,334,232,49,a->ink);
+    set_radius(start,6);
+    action(a,start,10);
+    label(a,12,358,232,FONT_MENU,PAPER,ALIGN_CENTER,"START");
+}
+static void lap_history(AppSkin *a) {
+    const u8 *p=STOP_DATA;
+    char b[20];
+    for(int j=0;j<2;j++) {
+        int x=j?217:17;
+        box(a,x,5,22,2,a->ink); box(a,x,395,22,2,a->ink);
+        box(a,j?251:3,53,2,22,a->ink);
+        box(a,j?251:3,78,2,13,a->dim);
+        box(a,j?251:3,325,2,24,a->dim);
+    }
+    box(a,15,54,226,1,a->dim);
+    box(a,15,53,28,2,a->ink);
+    box(a,213,53,28,2,a->ink);
+    action(a,label(a,8,31,240,FONT_LAPHEAD,a->ink,ALIGN_CENTER,"LAP HISTORY"),ORIGINAL);
+    u32 count=p[248];
+    u32 ms=WORD(p,8+4*count);
+    lap_text(b,ms);
+    label(a,6,103,244,FONT_LAPTIME,WHITE_INK,ALIGN_CENTER,b);
+    lv_obj_t *top=a->header;
+    a->header=box(a,15,144,226,160,PAPER);
+    lv_obj_add_flag(a->header,FL_SCROLLABLE|FL_CLICKABLE);
+    for(u32 k=0;k<count;k++) {
+        u32 n=count-k;
+        u32 split=WORD(p,8+4*n);
+        if(n>1) split-=WORD(p,4+4*n);
+        int y=27+k*53;
+        box(a,0,y-27,226,1,a->dim);
+        put2(put(b,"LAP "),n);
+        label(a,1,y,69,FONT_LAPNUM,a->ink,ALIGN_LEFT,b);
+        lap_text(b,split);
+        label(a,70,y,154,split<3600000?FONT_LAPSPLIT:FONT_LAPNUM,WHITE_INK,ALIGN_RIGHT,b);
+    }
+    box(a,0,count*53-1,1,1,PAPER);
+    a->header=top;
+    lv_obj_t *back=box(a,15,333,226,48,0x10e5);
+    set_radius(back,8); action(a,back,LAP_VIEW);
+    label(a,15,357,226,FONT_LAPHEAD,WHITE_INK,ALIGN_CENTER,"BACK");
+}
 static void skin_watch(AppSkin *a) {
     const u8 *p=STOP_DATA;
     int paused=p[8]==2;
@@ -266,11 +394,11 @@ static void skin_watch(AppSkin *a) {
     char b[24];
     label(a,15,75,125,FONT_INFO,a->ink,ALIGN_LEFT,paused?"PAUSED":"RUNNING");
     put2(put(b,"LAP "),count);
-    label(a,148,75,93,FONT_INFO,MUTED,ALIGN_RIGHT,b);
+    lv_obj_t *counter=label(a,148,75,93,FONT_INFO,MUTED,ALIGN_RIGHT,b);
     int hours=WORD(p,0)>=3600000;
     a->value[0]=label(a,hours?11:28,125,hours?160:156,hours?FONT_FRACTION:FONT_WATCH,WHITE_INK,ALIGN_LEFT,"");
     a->value[1]=label(a,176,134,57,FONT_FRACTION,a->ink,ALIGN_RIGHT,"");
-    /* A tap on the header gives access to the full scrollable lap history. */
+    if(count) action(a,counter,LAP_VIEW);
     for (u32 k=0;k<3 && k<count && count<=59;k++) {
         int y=191+47*k;
         u32 n=count-k, ms=WORD(p,8+4*n);
@@ -368,17 +496,23 @@ static void skin_weather(AppSkin *a,u8 *p) {
         label(a,x-29,366,58,FONT_TITLE,WHITE_INK,ALIGN_CENTER,b);
     }
 }
+#include "utilities.h"
 static u32 page_state(AppSkin *a,u8 *p) {
     switch (a->app) {
     case APP_MEDIA: return p[64]+256*p[676];
     case APP_FIND: return p[13];
     case APP_WEATHER: return p[108]+(lv_tick_get()/60000u)*256;
+    case APP_HEALTH: return lv_tick_get()/5000;
+    case APP_CALENDAR: case APP_WORLD: return lv_tick_get()/60000;
+    case APP_CAMERA: return *(volatile u8 *)0x200fadc4 | (*(volatile u8 *)0x200fadc5<<8);
+    case APP_ALARM: case APP_SETTINGS: case APP_CALC: return 0;
     case APP_TIMER: return p[576]+256*WORD(p,564);
     default: return STOP_DATA[8]+256*STOP_DATA[248]+65536*(WORD(STOP_DATA,0)>=3600000);
     }
 }
 static void skin_page(AppSkin *a,u8 *p) {
-    static const char *const names[]={"MEDIA","FIND PHONE","WEATHER","TIMER","STOPWATCH"};
+    static const char *const names[]={"MEDIA","FIND PHONE","WEATHER","TIMER","STOPWATCH",
+        "WORLD CLOCK","CALCULATOR","CALENDAR","CAMERA","HEALTH","SETTINGS","ALARM"};
     lv_obj_t *r=a->root;
     a->building=1;
     a->changed=0;
@@ -394,23 +528,62 @@ static void skin_page(AppSkin *a,u8 *p) {
     fill8(a->value,0,sizeof a->value);
     a->time[0]=0; a->progress=a->level=~0u;
     if (a->app==APP_WEATHER) set_pad_all(r,0);
-    if ((a->app==APP_MEDIA && p[656]) ||
+    /* Camera availability, permission prompts and the countdown own their
+       own native screen. Only cover the ready shutter controls. */
+    if ((a->app==APP_CAMERA && *(volatile u8*)0x200fadc4!=1) ||
+        (a->app==APP_MEDIA && p[656]) ||
         (a->app==APP_TIMER && !is_widget(r,2,ARC_CLASS) &&
          !(is_widget(r,1,OBJ_CLASS) && app_count(app_child(r,1))==13))) {
+        if(a->app==APP_TIMER && !a->timer_skin) {
+            system_theme((u32)r,EDIT);
+            a->timer_skin=1;
+        }
+        if(a->app==APP_TIMER) timer_editor(a,r);
         /* Native volume, timer editor and other secondary pages own the full screen. */
+        if(a->root_scroll) lv_obj_add_flag(r,FL_SCROLLABLE);
         a->header=0; a->clock=0; a->building=0; return;
     }
     int picker=(a->app==APP_TIMER && !is_widget(r,2,ARC_CLASS)) ||
-               (a->app==APP_STOPWATCH && !(is_widget(r,0,LABEL_CLASS) && is_widget(r,1,LABEL_CLASS)));
-    a->header=mk_box(r,0,0,256,picker?42:402,0,PAPER);
+               (a->app==APP_STOPWATCH && STOP_DATA[8]==0);
+    int ready=picker && a->app==APP_STOPWATCH && watch_start(r);
+    /* Do not read the 29 KB dial atlas while opening the timer picker. */
+    if ((a->app==APP_TIMER && !picker && !font_load(&a->fonts[FONT_ART],FONT_ART)) ||
+        (a->app==APP_STOPWATCH && picker && !ready)) {
+        a->header=0; a->clock=0; a->building=0; return;
+    }
+    /* AZA3 Settings has 14 px of top padding. Preserve it for native mode. */
+    a->header=mk_box(r,0,a->app==APP_SETTINGS?-14:0,256,picker&&!ready?42:402,0,PAPER);
     USER_DATA(a->header)=a;
     lv_obj_clear_flag(a->header,FL_SCROLLABLE);
+    if(a->app==APP_STOPWATCH && a->history) {
+        u32 count=STOP_DATA[248];
+        if(!picker && count && count<=59) {
+            int ready_fonts=1;
+            for(int i=FONT_LAPHEAD;i<=FONT_LAPSPLIT;i++)
+                if(!font_load(&a->fonts[i],i)) ready_fonts=0;
+            if(ready_fonts) {
+                a->clock=0;
+                lap_history(a);
+                a->building=0;
+                return;
+            }
+        }
+        a->history=0;
+    }
     action(a,label(a,12,21,158,FONT_TITLE,a->ink,ALIGN_LEFT,names[a->app]),ORIGINAL);
     a->clock=label(a,174,21,70,FONT_INFO,WHITE_INK,ALIGN_RIGHT,"");
     box(a,12,41,233,1,a->ink);
-    if (picker) {
+    if (a->app>=APP_WORLD) {
+        lv_obj_add_flag(a->header,FL_CLICKABLE);
+        /* Keep the native root still until the user requests the original view. */
+        if (*(u32 *)((u8 *)r+36)&FL_SCROLLABLE) {
+            a->root_scroll=1;
+            lv_obj_clear_flag(r,FL_SCROLLABLE);
+        }
+        utility_page(a);
+    } else if (picker) {
         if (a->app==APP_TIMER) presets(a);
-        else if (is_widget(r,2,OBJ_CLASS)) app_button(app_child(r,2),a);
+        else watch_ready(a);
     } else switch (a->app) {
     case APP_MEDIA: skin_media(a,p); break;
     case APP_FIND: skin_find(a,p); break;
@@ -438,6 +611,8 @@ static void app_refresh(lv_timer_t *timer) {
         if (a->app==APP_MEDIA) media_values(a,p);
         if (a->app==APP_TIMER && a->value[0]) timer_values(a,p);
     }
+    if (a->app==APP_CALENDAR) calendar_tick(a);
+    if (a->app==APP_CALC) calc_update(a);
     if (a->app==APP_STOPWATCH && a->value[0]) watch_values(a);
 }
 static void app_event(lv_event_t *e) {
@@ -447,11 +622,16 @@ static void app_event(lv_event_t *e) {
     if (code==EV_DELETE) {
         lv_timer_del(a->timer);
         hg_close(&a->hg);
-        font_drop(a->fonts,FONT_ART+1);
+        font_drop(a->fonts,FONT_UTILITY+1);
         app_free(a);
-    } else if (!a->building && (code==CHILD_CREATED || code==CHILD_DELETED)) a->changed=1;
+    } else if (!a->building && !a->original && (code==CHILD_CREATED || code==CHILD_DELETED)) {
+        /* Coalesce stock child mutations. Rebuild outside the event handler
+           on the next LVGL pass rather than waiting up to 125 ms. */
+        a->changed=1;
+        F(0x2c28a634,void,(lv_timer_t *))(a->timer); /* lv_timer_ready */
+    }
 }
-static u32 decorate_app(u32 screen, u8 app) {
+__attribute__((used,noinline)) static u32 decorate_app(u32 screen, u8 app) {
     if (!screen || is_stock(BOOT_HOME_STOCK) || is_stock(BOOT_MENU_STOCK)) return screen;
     AppSkin *a=app_malloc(sizeof *a);
     if (!a) return screen;
@@ -465,21 +645,32 @@ static u32 decorate_app(u32 screen, u8 app) {
     a->dim=shade(a->ink,82); a->dark=shade(a->ink,28);
     if (!model(a)) { app_free(a); return screen; }
     a->changed=1;
-    if (app==APP_MEDIA || app==APP_WEATHER) {
+    if (app==APP_MEDIA || app==APP_WEATHER || app==APP_WORLD || app==APP_CALENDAR) {
         hg_open(&a->hg);
-        pf_init(&a->korean,&PF_LOG,5,1,0);
+        pf_init(&a->korean,&a->hg.log,5,1,0);
         a->korean.hg=&a->hg;
     }
-    for (int i=FONT_MENU;i<=FONT_ART;i++) {
+    if (app>=APP_WORLD) {
+        for (int i=FONT_MENU;i<=FONT_UTILITY;i++) {
+            if (i==FONT_MENU || i==FONT_TITLE || i==FONT_INFO ||
+                (i==FONT_LARGE && (app==APP_HEALTH || app==APP_ALARM || app==APP_WORLD || app==APP_CALC)) ||
+                (i==FONT_TINY && app==APP_HEALTH) || (i==FONT_KEY && app==APP_CALC) ||
+                (i==FONT_TOTAL && app==APP_HEALTH) || (i==FONT_TRACK && app==APP_CALENDAR) ||
+                (i==FONT_UTILITY && app!=APP_ALARM && app!=APP_CALENDAR)) {
+                if (!font_load(&a->fonts[i],i)) goto fail;
+                if (a->hg.ok) a->fonts[i].f.fallback=&a->korean.f;
+            }
+        }
+    } else for (int i=FONT_MENU;i<=FONT_ART;i++) {
         if (i==FONT_TIMER && app!=APP_TIMER) continue;
         if (i==FONT_WATCH && app!=APP_STOPWATCH) continue;
         if (i==FONT_FRACTION && app<APP_WEATHER) continue;
         if (i==FONT_TEMP && app!=APP_WEATHER) continue;
-        if (i==FONT_TRACK && app!=APP_MEDIA) continue;
+        if (i==FONT_TRACK && app!=APP_MEDIA && app!=APP_TIMER) continue;
         if (i==FONT_FIND && app!=APP_FIND) continue;
         if (i==FONT_TINY && app!=APP_MEDIA && app!=APP_WEATHER) continue;
         if (i==FONT_RITES) continue;
-        if (i==FONT_ART && app==APP_STOPWATCH) continue;
+        if (i==FONT_ART && (app==APP_STOPWATCH || app==APP_TIMER)) continue;
         if (!font_load(&a->fonts[i],i)) goto fail;
         if (a->hg.ok && (i==FONT_TRACK || i==FONT_INFO || i==FONT_TITLE))
             a->fonts[i].f.fallback=&a->korean.f;
@@ -491,15 +682,29 @@ static u32 decorate_app(u32 screen, u8 app) {
     return screen;
 fail:
     hg_close(&a->hg);
-    font_drop(a->fonts,FONT_ART+1); app_free(a); return screen;
+    font_drop(a->fonts,FONT_UTILITY+1); app_free(a); return screen;
 }
 
+/* Each aligned stub ends in its native Thumb function pointer. Preserve all four
+ * arguments and eight-byte stack alignment, then share one tail per family. */
+__attribute__((naked,used,section(".text.hook.decorate_app_tail")))
+static void decorate_app_tail(void) {
+    __asm__("ldr.w ip,[lr,#-1]\n blx ip\n mov r1,r4\n pop {r4,lr}\n b.w decorate_app");
+}
 #define APP_WINDOW(name,addr,kind) \
-    __attribute__((section(".text.hook." #name))) u32 name(u32 a,u32 b,u32 c,u32 d) { \
-        return decorate_app(((Fn4)((addr)|1u))(a,b,c,d),kind); \
+    __attribute__((naked,aligned(4),section(".text.hook." #name))) u32 name(u32 a,u32 b,u32 c,u32 d) { \
+        __asm__("push {r4,lr}\n movs r4,%1\n bl decorate_app_tail\n .word %c0" \
+            :: "i" ((addr | 0x20000001u)), "i" (kind)); \
     }
 APP_WINDOW(media_create,0x2c1d9094,APP_MEDIA)
 APP_WINDOW(find_create,0x2c1f1274,APP_FIND)
 APP_WINDOW(weather_create,0x2c1712cc,APP_WEATHER)
 APP_WINDOW(timer_create,0x2c177278,APP_TIMER)
 APP_WINDOW(stopwatch_create,0x2c181d10,APP_STOPWATCH)
+APP_WINDOW(world_create,0x2c1ecc64,APP_WORLD)
+APP_WINDOW(calc_create,0x2c1617b8,APP_CALC)
+APP_WINDOW(calendar_create,0x2c2074d0,APP_CALENDAR)
+APP_WINDOW(camera_create,0x2c20465c,APP_CAMERA)
+APP_WINDOW(health_create,0x2c1e6968,APP_HEALTH)
+APP_WINDOW(settings_create,0x2c1b70ec,APP_SETTINGS)
+APP_WINDOW(alarm_create,0x2c158878,APP_ALARM)

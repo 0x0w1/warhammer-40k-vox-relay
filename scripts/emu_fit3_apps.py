@@ -96,9 +96,13 @@ def exercise(image, lang, out, win, theme, stock=False):
     if stock:
         e.w32(0x200fb4e4 + 16*48 + 20, 0xd3a70001)
     create = e.u32(0x2c3b4200 + win*48 + 28)
-    root = e.call((create | 0x20000000) & ~1, 0, 0, 0, 0, max_insns=30000000)
-    e.w32(0x200fb4e4 + win*48 + 16, root)
-    e.call(0x2c278d2c, root)
+    def open_app():
+        root = e.call((create | 0x20000000) & ~1, 0, 0, 0, 0, max_insns=30000000)
+        e.w32(0x200fb4e4 + win*48 + 16, root)
+        e.call(0x2c278d2c, root)
+        return root
+
+    root = open_app()
 
     def labels():
         overlay = children(e,root)[-1]
@@ -116,12 +120,15 @@ def exercise(image, lang, out, win, theme, stock=False):
         assert title == APPS[win] and time == (("09:15" if theme % 2 else "21:15") if active else ("12:00" if theme % 2 else "00:00")), (title, time)
 
         assert struct.pack("<H", INK[theme]) * 200 in s.fb[:256*44*2], (win, theme, stage)
-        if win == 29 and stage == "open":
+        if win == 77 and stage in ("first","open","reset"):
+            assert {"READY","00:00",".00","START"} <= labels(),labels()
+        if win == 29 and stage in ("first","open","reset"):
             presets = children(e, children(e, root)[1])[1:]
             assert len(presets) == 12
             for index, preset in enumerate(presets):
                 x, y, right, bottom = struct.unpack("<4i", e.read(preset + 20, 16))
-                assert (x, y, right-x+1, bottom-y+1) == (8+122*(index%2), 74+68*(index//2), 114, 60)
+                assert (x, y, right-x+1, bottom-y+1) == (8+122*(index%2), 68+54*(index//2), 114, 48)
+                assert bottom < 402
         if stage=="active":
             expected = {
                 28: {"Midnight Signal","Orbit Choir","01:48","03:45"},
@@ -138,8 +145,55 @@ def exercise(image, lang, out, win, theme, stock=False):
         s.png(str(out / f"{win}-{theme}-{stage}.png"), 1)
 
     if not stock:
-        s.show(root)
-        check_header("open")
+        if win in (29,77):
+            # Do not wait 720 ms for settle() to mask first-frame regressions.
+            for attempt in range(3 if theme==0 else 2 if win==29 else 1):
+                if attempt:
+                    e.call(0x2c27b164,root,max_insns=30000000)
+                    e.w32(0x200fb4e4 + win*48 + 16,0)
+                    root=open_app()
+                assert APPS[win] in labels()
+                e.call(0x2c275b16,root)
+                check_header("first")
+                first=bytes(s.fb)
+                for frame in range(12):
+                    s.settle(1)
+                    assert first == bytes(s.fb), (win,theme,attempt,frame,"entry changed")
+                check_header("open")
+                assert first==bytes(s.fb),(win,theme,attempt,"unstable first frame")
+                if win==29 and attempt==0:
+                    # The top native control opens the three-wheel editor.
+                    # Window 0x1e is the separate preset manager.
+                    edit=children(e,root)[0]
+                    for event in (4,7):
+                        e.call(A["event_send"],edit,event,0,max_insns=30000000)
+                    s.settle()
+                    widgets=children(e,root)
+                    assert all(e.u32(w)==0x2c388b1c for w in widgets[1:4])
+                    assert e.cstr(e.call(A["label_get_text"],widgets[0]))=="SET TIMER"
+                    # AZA3 recentres its 11-option roller at index 5 on
+                    # VALUE_CHANGED. Two five-minute steps should save 600 s.
+                    saved=[]
+                    e.hook(0x2c1738a8,lambda em:saved.append(em.arg(0)) or 0)
+                    for seconds in (300,600):
+                        e.call(0x2c28fee0,widgets[2],10,0)
+                        e.call(A["event_send"],widgets[2],28,0,max_insns=30000000)
+                        for _ in range(12):
+                            s.settle(1)
+                            # Both bars must survive a wheel-only update.
+                            assert struct.unpack_from("<H",s.fb,2*(54*256+22))[0]==INK[theme]
+                            assert struct.unpack_from("<H",s.fb,2*(352*256+44))[0]==INK[theme]
+                        assert saved[-1]==seconds,saved
+                    s.png(str(out / f"{win}-{theme}-editor.png"),1)
+                    e.call(A["event_send"],widgets[9],4,0,max_insns=30000000)
+                    s.settle(4)
+                    assert {"REMAINING","10:00","/ 10:00","CANCEL","PAUSE"} <= labels(),labels()
+                    assert e.u32(0x201151e8)==600
+                    s.png(str(out / f"{win}-{theme}-started.png"),1)
+                    print("PASS timer editor, 300/600 seconds, start",theme,flush=True)
+        else:
+            s.show(root)
+            check_header("open")
         active=True
         def is_picker(): return e.u32(children(e,root)[1])==0x2c32ae74
         def tap(key):
@@ -166,7 +220,8 @@ def exercise(image, lang, out, win, theme, stock=False):
         if win in (29, 77):
             nodes = children(e, root)
             button = children(e, nodes[1])[7] if win == 29 else nodes[2]
-            for event in ([4, 7] if win == 29 else [4]):
+            if win == 77: tap(10)
+            for event in ([4, 7] if win == 29 else []):
                 e.call(A["event_send"], button, event, 0, max_insns=30000000)
             s.settle()
             assert e.u32(children(e, root)[2]) == (0x2c388d08 if win == 29 else 0x2c32ae74)
@@ -236,6 +291,34 @@ def exercise(image, lang, out, win, theme, stock=False):
             if win==29:
                 tap(2)
                 assert 0x2c0ff560 in signals and is_picker(), signals
+            check_header("reset")
+            if win==77:
+                tap(10)
+                assert "RUNNING" in labels(),labels()
+                for ms in (76140,150400,222580):
+                    e.w32(0x20115258,ms)
+                    tap(2)
+                assert "LAP 03" in labels()
+                tap(9)
+                assert {"LAP HISTORY","03:42.58","BACK"} <= labels(),labels()
+                overlay=children(e,root)[-1]
+                rows={e.cstr(e.call(A["label_get_text"],o)) for group in children(e,overlay)
+                      for o in children(e,group) if e.u32(o)==A["label_class"]}
+                assert {"LAP 03","LAP 02","LAP 01","01:12.18","01:14.26","01:16.14"} <= rows, rows
+                s.png(str(out / f"{win}-{theme}-history.png"), 1)
+                tap(9)
+                assert {"RUNNING","LAP 03","PAUSE"} <= labels()
+                tap(9)
+                overlay=children(e,root)[-1]
+                tap(6)
+                assert e.u32(overlay+36)&1
+                print("PASS lap history, back and native history")
+            else:
+                button=children(e,children(e,root)[1])[7]
+                for event in (4,7):
+                    e.call(A["event_send"],button,event,0,max_insns=30000000)
+                s.settle()
+                assert "PAUSE" in labels(),labels()
     else:
         for obj in children(e, root):
             labels = [e.cstr(e.call(A["label_get_text"], c)) for c in children(e, obj)
@@ -257,6 +340,8 @@ def check_routes(image):
     menu = e.call(0x2c210898,0,0,0,0,max_insns=30000000)
     e.w32(0x200fb4e4+7*48+16,menu)
     rows = children(e,children(e,menu)[2])
+    assert any(e.u32(o)==A["label_class"] and
+               e.cstr(e.call(A["label_get_text"],o))=="VOX RELAY  v0.17.0" for o in rows)
     expected = dict(APPS)
     expected.update({144:"ALARM",8:"HEALTH",78:"CALENDAR",54:"SETTINGS",43:"WORLD CLOCK",
                      71:"CAMERA",140:"CALCULATOR"})
@@ -284,7 +369,7 @@ def main(pkg, out):
         image.write_bytes(package.raw(fwd.MAIN))
         check_routes(image)
         windows = [int(x) for x in os.environ["WINS"].split()] if "WINS" in os.environ else APPS
-        for theme in range(6):
+        for theme in map(int,os.getenv("THEMES","0 1 2 3 4 5").split()):
             for win in windows:
                 exercise(image, lang, out, win, theme)
         for win in windows:

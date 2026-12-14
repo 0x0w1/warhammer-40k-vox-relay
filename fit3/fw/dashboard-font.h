@@ -100,23 +100,157 @@
 #define ART_TICK59 116
 #define ART_TICK60 117
 #define FONT_ART 15
-static const FontRecord FONT_RECORDS[] = {
-    {0,2427382607,7598,12,49,1,4},
-    {7598,4262475859,1530,11,26,5,4},
-    {9128,1438884696,1488,14,20,0,4},
-    {10616,1226820017,2754,41,18,4,4},
-    {13370,444173341,5294,96,18,3,4},
-    {18664,2452303088,5564,96,18,3,4},
-    {24228,1843286461,4370,96,17,3,4},
-    {28598,4177982386,3962,11,34,0,4},
-    {32560,1925472916,4932,11,40,1,4},
-    {37492,1273792594,1746,11,22,0,4},
-    {39238,20300131,5706,12,42,1,4},
-    {44944,2005359292,7510,96,23,4,4},
-    {52454,3558929723,1138,12,17,0,4},
-    {53592,1860690350,404,12,9,0,4},
-    {53996,477104899,602,12,15,2,4},
-    {54598,2297334444,29354,85,193,0,1},
+#define FONT_LARGE 16
+#define FONT_TOTAL 17
+#define FONT_KEY 18
+#define FONT_LAPHEAD 19
+#define FONT_LAPNUM 20
+#define FONT_LAPTIME 21
+#define FONT_LAPSPLIT 22
+#define ART_DIAL 33
+#define ART_MIN0 34
+#define ART_MIN1 35
+#define ART_MIN2 36
+#define ART_MIN3 37
+#define ART_MIN4 38
+#define ART_MIN5 39
+#define ART_MIN6 40
+#define ART_MIN7 41
+#define ART_MIN8 42
+#define ART_MIN9 43
+#define ART_MIN10 44
+#define ART_MIN11 45
+#define ART_MIN12 46
+#define ART_MIN13 47
+#define ART_MIN14 48
+#define ART_MIN15 49
+#define ART_MIN16 50
+#define ART_MIN17 51
+#define ART_MIN18 52
+#define ART_MIN19 53
+#define ART_MIN20 54
+#define ART_MIN21 55
+#define ART_MIN22 56
+#define ART_MIN23 57
+#define ART_MIN24 58
+#define ART_MIN25 59
+#define ART_MIN26 60
+#define ART_MIN27 61
+#define ART_MIN28 62
+#define ART_MIN29 63
+#define ART_MIN30 64
+#define ART_MIN31 65
+#define ART_MIN32 66
+#define ART_MIN33 67
+#define ART_MIN34 68
+#define ART_MIN35 69
+#define ART_MIN36 70
+#define ART_MIN37 71
+#define ART_MIN38 72
+#define ART_MIN39 73
+#define ART_MIN40 74
+#define ART_MIN41 75
+#define ART_MIN42 76
+#define ART_MIN43 77
+#define ART_MIN44 78
+#define ART_MIN45 79
+#define ART_MIN46 80
+#define ART_MIN47 81
+#define ART_MIN48 82
+#define ART_MIN49 83
+#define ART_MIN50 84
+#define ART_MIN51 85
+#define ART_MIN52 86
+#define ART_MIN53 87
+#define ART_MIN54 88
+#define ART_MIN55 89
+#define ART_MIN56 90
+#define ART_MIN57 91
+#define ART_MIN58 92
+#define ART_MIN59 93
+#define ART_HOUR0 94
+#define ART_HOUR1 95
+#define ART_HOUR2 96
+#define ART_HOUR3 97
+#define ART_HOUR4 98
+#define ART_HOUR5 99
+#define ART_HOUR6 100
+#define ART_HOUR7 101
+#define ART_HOUR8 102
+#define ART_HOUR9 103
+#define ART_HOUR10 104
+#define ART_HOUR11 105
+#define ART_IRIS 106
+#define ART_SHUTTER 107
+#define ART_DELAY 108
+#define ART_RECONNECT 109
+#define ART_SHOES 110
+#define ART_HGRID 111
+#define ART_ERASE 112
+#define ART_OPTION0 113
+#define ART_OPTION1 114
+#define ART_OPTION2 115
+#define ART_OPTION3 116
+#define ART_OPTION4 117
+#define ART_OPTION5 118
+#define ART_OPTION6 119
+#define ART_OPTION7 120
+#define FONT_UTILITY 23
+#define FONT_PERCENT 24
+#define FONT_STATUS 25
+#define FONT_HOUR 26
+#define FONT_PIN 27
+#define ART_LINK 33
+#define ART_LINKRING 34
+#define ART_CUT 35
+#define ART_PULSE 36
+#define ART_MINOR 37
+#define ART_TRACE 38
+#define ART_ZONE0 39
+#define ART_ZONE1 40
+#define ART_ZONE2 41
+#define ART_ZONE3 42
+#define ART_OFF 43
+#define ART_HELP 44
+#define FONT_SIGNAL 28
+#define FONT_BPM 29
+#define FONT_SCORE 30
+#define FONT_BODY 31
+#define FONT_ALARMTIME 32
+#define ART_BELLMAJOR 33
+#define ART_BELLMINOR 34
+#define ART_ENDMAJOR 35
+#define ART_ENDMINOR 36
+#define ART_CALLMAJOR 37
+#define ART_CALLMINOR 38
+#define ART_HANDSET 39
+#define ART_REPLY 40
+#define FONT_ALERTRING 33
+#define ART_Q0 33
+#define ART_Q1 34
+#define ART_Q2 35
+#define ART_Q3 36
+#define ART_Q4 37
+#define ART_Q5 38
+#define ART_Q6 39
+#define FONT_QUICK 34
+#define FONT_QUICKTEXT 35
+#define FONT_QUICKTIME 36
+#define FONT_CALLER 37
+#define FONT_REST 38
+#define FONT_CAPTION 39
+#define FONT_INDEX 236600
+static const u32 FONT_RECORD_CRC[] = {
+    2639534583u,
+    1446623333u,
+    3888992732u,
+    2040818139u,
+    1439481716u,
+    1993751312u,
+    1639852211u,
+    281804245u,
+    2865914615u,
+    3180092973u,
 };
 static const u8 tick_xy[61][2] = {
     {72,248},

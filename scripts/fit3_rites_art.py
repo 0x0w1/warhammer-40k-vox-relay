@@ -106,3 +106,97 @@ def masks():
         x,y = polar(96,a)
         d.line([(u-x+8,v-y+8) for u,v in (polar(102,a),polar(90 if k%5==0 else 96,a))],1,3 if k%5==0 else 2)
         yield 'TICK'+str(k), im
+
+
+def utility_masks():
+    def blank(w,h):
+        nonlocal im,d
+        im=Image.new('1',(w,h))
+        d=ImageDraw.Draw(im)
+
+    def polar(c,r,a):
+        return round(c+r*cos(radians(a))),round(c+r*sin(radians(a)))
+
+    im=d=None
+    blank(69,69)
+    for a in range(0,360,15):
+        d.line([polar(34,33,a),polar(34,26 if a%90==0 else 30,a)],1,2)
+    yield 'DIAL',im
+    for i in range(60):
+        blank(51,51)
+        d.line([(25,25),polar(25,24,i*6-90)],1,2)
+        d.ellipse((23,23,27,27),1)
+        yield 'MIN'+str(i),im
+    for i in range(12):
+        blank(39,39)
+        d.line([(19,19),polar(19,17,i*30-83)],1,3)
+        yield 'HOUR'+str(i),im
+    blank(181,157)
+    for u in (-1,1):
+        for v in (-1,1):
+            x,y=90+88*u,78+76*v
+            d.line([(x-19*u,y),(x,y),(x,y-19*v)],1,2)
+    for a in range(0,360,6):
+        d.line([(x+12,y) for x,y in (polar(78,68,a),polar(78,60 if a%30==0 else 65,a))],1,2)
+    for a in range(0,360,60):
+        d.polygon([(polar(78,r,a+b)[0]+12,polar(78,r,a+b)[1]) for r,b in [(49,2),(49,57),(23,3),(23,-53)]],1)
+    d.ellipse((40,28,140,128),outline=1,width=2)
+    yield 'IRIS',im
+    blank(83,83)
+    d.ellipse((1,1,81,81),outline=1,width=3)
+    yield 'SHUTTER',im
+    blank(35,35)
+    d.ellipse((5,6,29,30),outline=1,width=2)
+    d.line([(17,10),(17,19),(23,19)],1,2)
+    d.line((13,2,21,2),1,2)
+    yield 'DELAY',im
+    blank(35,35)
+    for a in (30,210):
+        d.arc((4,4,30,30),a,a+127,1,2)
+        x,y=polar(17,13,a+127)
+        v=1 if a==30 else -1
+        d.line([(x-v*2,y+v*7),(x,y),(x+v*7,y+2*v)],1,2)
+    yield 'RECONNECT',im
+    blank(22,28)
+    for x,y in [(6,14),(16,7)]:
+        d.ellipse((x-4,y-5,x+3,y+5),1)
+        d.rectangle((x-3,y+3,x+2,y+6),1)
+        d.rounded_rectangle((x-3,y+9,x+2,y+12),1,1)
+    yield 'SHOES',im
+    blank(232,48)
+    for y in (0,23,46):
+        for x in range(0,231,5):
+            d.line((x,y,x+1,y),1)
+    yield 'HGRID',im
+    blank(28,20)
+    d.line([(1,10),(8,1),(26,1),(26,19),(8,19),(1,10)],1,2)
+    d.line((12,6,20,14),1,2)
+    d.line((12,14,20,6),1,2)
+    yield 'ERASE',im
+    for i in range(8):
+        blank(27,27)
+        def line(*pts):
+            d.line([(13+x,13+y) for x,y in pts],1,2)
+        if i==0:
+            d.ellipse((3,3,23,23),outline=1,width=2)
+            d.ellipse((10,0,26,16),0)
+        elif i==1:
+            d.arc((6,4,20,19),180,360,1,2)
+            line((-7,-2),(-7,3),(-10,6),(10,6),(7,3),(7,-2))
+            d.ellipse((12,21,14,23),1)
+        elif i==2:
+            d.rounded_rectangle((8,4,18,22),2,outline=1,width=2)
+            for v in (-1,1):line((9*v,-6),(11*v,0),(9*v,6))
+        elif i==3:
+            d.ellipse((8,8,18,18),outline=1,width=2)
+            for a in range(0,360,45):d.line([polar(13,8,a),polar(13,11,a)],1,2)
+        elif i==4:
+            for x in (9,17):d.ellipse((x-5,5,x+5,15),1)
+            d.polygon([(4,12),(22,12),(13,22)],1)
+        elif i==5:
+            for v in (-6,0,6):
+                line((-10,v),(10,v))
+                d.ellipse((10+v,10+v,16+v,16+v),0,1,2)
+        elif i==6:line((-11,2),(-7,2),(-4,-5),(0,7),(4,-8),(7,2),(11,2))
+        else:line((-10,8),(-2,-8),(3,1),(7,-4),(12,8),(-10,8))
+        yield 'OPTION'+str(i),im

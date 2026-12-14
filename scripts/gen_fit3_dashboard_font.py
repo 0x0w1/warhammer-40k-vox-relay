@@ -5,7 +5,8 @@ from pathlib import Path
 import struct
 import zlib
 from math import sin, cos, radians
-from fit3_rites_art import masks
+from preview_fit3_signal import signal_masks, alert_masks, quick_masks
+from fit3_rites_art import masks, utility_masks
 
 from PIL import Image, ImageDraw, ImageFont
 
@@ -18,16 +19,20 @@ def generate(binary=False):
     faces = [('TIME', 64, digits + ':-'), ('STEPS', 28, digits + ','),
              ('VALUE', 26, digits + '~.:-'), ('SMALL', 20, digits + ' :.%~-kmAMPJanFebMarAprMayJunJulAugSepOctNovDec')]
     normal = ''.join(map(chr, range(32,127)))+'°'
-    faces += [('MENU',17,normal), ('TITLE',18,normal), ('INFO',15,normal),
+    faces += [('MENU',17,normal+'×÷'), ('TITLE',18,normal), ('INFO',15,normal),
               ('TIMER',46,digits+':'), ('WATCH',51,digits+':'), ('FRACTION',31,digits+'.'),
               ('TEMP',56,digits+'-°'), ('TRACK',21,normal), ('FIND',23,'READYING OFL'),
-              ('TINY',13,digits+':-'), ('RITES',16,'/ RITESOFAC>'), ('ART',0,'')]
+              ('TINY',13,digits+':-'), ('RITES',16,'/ RITESOFAC>'), ('ART',0,''),
+              ('LARGE',36,digits+':,.+-'), ('TOTAL',43,digits+','),
+              ('KEY',22, digits+'AC+-.%=×÷±'), ('LAPHEAD',17,'LAP HISTORYBCK'), ('LAPNUM',15,digits+'LAP :.'),
+              ('LAPTIME',34,digits+':.'), ('LAPSPLIT',19,digits+':.'), ('UTILITY',0,''), ('PERCENT',44,digits+'%-'),
+              ('STATUS',17,normal), ('HOUR',19,digits+':'), ('PIN',22,digits+'Disconnected'), ('SIGNAL',0,''), ('BPM',54,digits+'-'), ('SCORE',46,digits+'-:'), ('BODY',19,normal), ('ALARMTIME',44,digits+': AMP'), ('ALERTRING',0,''), ('QUICK',0,''), ('QUICKTEXT',15,normal), ('QUICKTIME',23,digits+':'), ('CALLER',25,normal), ('REST',37,digits+'h m'), ('CAPTION',14,normal)]
     data = bytearray()
     lines = ['/* Generated JetBrains Mono and RITES masks. See third_party/JetBrainsMono-OFL.txt. */']
     records = []
     for name, size, chars in faces:
         font = ImageFont.truetype(str(FONT), size or 16)
-        font.set_variation_by_axes([700])
+        if not name.startswith("LAP") and name not in ("PERCENT","STATUS","HOUR","PIN","BPM","SCORE","BODY","ALARMTIME","QUICKTEXT","QUICKTIME","CALLER","REST","CAPTION"): font.set_variation_by_axes([700])
         metrics, bitmap = [], []
         for ch in sorted(set(chars)):
             left, top, right, bottom = font.getbbox(ch, anchor='ls')
@@ -45,8 +50,9 @@ def generate(binary=False):
                                    left + box[0], -top - box[3], len(bitmap))
                 pixels = image.tobytes() + b'\0'
                 bitmap.extend((pixels[i] & 0xf0) | (pixels[i+1] >> 4) for i in range(0, width * height, 2))
-        if name == 'ART':
-            for index, (key, image) in enumerate(masks()):
+        if not size:
+            for index, (key, image) in enumerate(masks() if name=="ART" else quick_masks() if name=="QUICK" else alert_masks() if name=="ALERTRING" else signal_masks() if name=="SIGNAL" else utility_masks()):
+                assert index+33 < 127
                 # Contiguous rows, MSB first, as required by LVGL's font renderer.
                 lines.append(f'#define ART_{key} {index+33}')
                 metrics.append((index+33,image.width,image.width,image.height,0,0,len(bitmap)))
@@ -54,6 +60,7 @@ def generate(binary=False):
                 bitmap.extend(sum(bool(bits[i+k]) << (7-k) for k in range(8)) for i in range(0,image.width*image.height,8))
         asc = max(m[3] + m[5] for m in metrics)
         desc = max(-m[5] for m in metrics)
+        if name=="BODY": asc, desc = 21, 6
         start = len(data)
         for row in metrics:
             data.extend(struct.pack('<4B2bH',*row))
@@ -61,8 +68,14 @@ def generate(binary=False):
         if len(data)%2: data.append(0)
         lines.append(f'#define FONT_{name} {len(records)}')
         records.append((start,zlib.crc32(data[start:]),len(data)-start,len(metrics),asc+desc,desc,4 if size else 1))
-    lines.append('static const FontRecord FONT_RECORDS[] = {')
-    lines.extend('    {%s},' % ','.join(map(str,r)) for r in records)
+    # Validate each descriptor before using its length or seeking to its pixels.
+    lines.append(f"#define FONT_INDEX {len(data)}")
+    lines.append("static const u32 FONT_RECORD_CRC[] = {")
+    # Four descriptors per CRC bounds the loader stack cost to 64 bytes.
+    for i in range(0,len(records),4):
+        entry = b''.join(struct.pack("<IIH4B2x", *r) for r in records[i:i+4]).ljust(64,b'\0')
+        lines.append(f"    {zlib.crc32(entry)}u,")
+        data.extend(entry)
     lines.append('};')
     lines.append('static const u8 tick_xy[61][2] = {')
     for a in range(120,421,5):

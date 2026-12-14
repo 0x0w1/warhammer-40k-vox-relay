@@ -12,6 +12,20 @@
  *
  * Freestanding C: no libc, no libgcc, no .data/.bss. Per-boot state is one word in the RAM record of window 0x10 (zero in flash, unused by the stock firmware and by this build). */
 #include "ui.h"
+/* Link direct Thumb calls to fixed AZA3 services. */
+#undef F
+#define DW_FN2(i, addr, ret, args) ({ extern ret svc_##i args __asm__("aza3_" #addr); svc_##i; })
+#define DW_FN(i, addr, ret, args) DW_FN2(i, addr, ret, args)
+#define F(addr, ret, args) DW_FN(__COUNTER__, addr, ret, args)
+#define PAIR(a,b) ((u16)(a)|((u32)(b)<<16))
+static lv_obj_t *packed_box(lv_obj_t *p,u32 xy,u32 wh,u32 style) {
+    return mk_box(p,(short)xy,(int)xy>>16,(short)wh,(int)wh>>16,style>>16,(u16)style);
+}
+#define mk_box(p,x,y,w,h,r,c) packed_box(p,PAIR(x,y),PAIR(w,h),PAIR(c,r))
+static lv_obj_t *packed_text(lv_obj_t *p,u32 xy,u32 style,const void *font,const char *t) {
+    return mk_text(p,(short)xy,(int)xy>>16,(style>>16)&16383,font,(u16)style,style>>30,t);
+}
+#define mk_text(p,x,y,w,f,c,a,t) packed_text(p,PAIR(x,y),PAIR(c,w)|((u32)(a)<<30),f,t)
 #include "face.c"
 #define FT_LOG ROBOTO_MEDIUM(10)                                  /* the RITES menu keeps the stock font */
 
@@ -334,7 +348,7 @@ static lv_obj_t *menu_build(const Cfg *cfg) {
     m->b_popup = mn_key(m, y, &m->l_popup, on_face_cfg); y += MN_ROW_H + MN_GAP;
     m->b_face = mn_key(m, y, &m->l_face, on_cfg); y += MN_ROW_H + MN_GAP;
     m->b_menu = mn_key(m, y, &m->l_menu, on_cfg); y += MN_ROW_H + MN_GAP;
-    m->note = mk_text(l, 12, y, SCREEN_W - 24, FT_LOG, WHITE_INK, ALIGN_LEFT, cfg->safe ? "SAFE MODE TRIPPED" : "");
+    m->note = mk_text(l, 12, y, SCREEN_W - 24, FT_LOG, WHITE_INK, ALIGN_LEFT, cfg->safe ? "SAFE MODE TRIPPED" : "VOX RELAY  v0.17.0");
     mk_box(l, 0, y + 40, 1, 1, 0, C_BLACK);                     /* room under the last line */
     menu_colors(m); menu_labels(m);
     lv_obj_add_event_cb(scr, on_menu_screen, 0, m);

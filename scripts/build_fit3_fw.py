@@ -202,9 +202,17 @@ def run(*a):
 def compile_loader(tk, work):
     """fit3/fw/home.c -> (flat binary linked at the free flash, symbols)"""
     o, elf, out = (os.path.join(work, n) for n in ("home.o", "home.elf", "home.bin"))
-    run("arm-none-eabi-gcc", "-mcpu=cortex-m4", "-mthumb", "-mfloat-abi=soft", "-Os", "-Wall", "-Werror", "-ffreestanding", "-fno-builtin", "-fno-pic", "-fno-stack-protector",
+    run("arm-none-eabi-gcc", "-mcpu=cortex-m4", "-mthumb", "-mfloat-abi=soft", "-Os", "-fno-caller-saves", "-fno-move-loop-invariants", "-fno-schedule-insns2", "-fno-ipa-sra", "-fno-reorder-blocks", "-Wall", "-Werror", "-ffreestanding", "-fno-builtin", "-fno-pic", "-fno-stack-protector",
         "-fno-exceptions", "-fno-tree-loop-distribute-patterns", "-ffunction-sections", "-fdata-sections", "-I" + os.path.join(tk, "src", "watch"), "-c", SRC, "-o", o)
-    run("arm-none-eabi-ld", "--gc-sections", "-T", LDS, "-o", elf, o)
+    # The low bit marks Thumb entry points. Refuse addresses outside the stock text.
+    services = []
+    for sym in run("arm-none-eabi-nm", "-u", o).split():
+        if sym.startswith("aza3_"):
+            addr = int(sym[5:].rstrip("uU"), 16)
+            if not 0x2c000000 <= addr < 0x2c3a0524:
+                sys.exit("unexpected AZA3 service " + sym)
+            services.append("--defsym=%s=%#x" % (sym, addr | 1))
+    run("arm-none-eabi-ld", "--gc-sections", "-T", LDS, "-o", elf, o, *services)
     und = run("arm-none-eabi-nm", "-u", elf).strip()
     if und: sys.exit("undefined symbols (libc/libgcc are not available): " + und.replace("\n", " "))
     for ln in run("arm-none-eabi-size", "-A", elf).splitlines():
@@ -425,13 +433,36 @@ def build(stock, out, tk, windows, bluetooth_patches, allow_ext, analyze, langua
             raw[offset:offset + 4] = encode_bl(site, syms["message_popup"])
     if 0x07 in windows:
         # Replace only the create slots. All stock event and teardown slots stay intact.
+        with open(os.path.join(os.path.dirname(SRC), "signal.def")) as entries:
+            extra = []
+            for line in entries:
+                win, name, address, _ = re.fullmatch(
+                    r"SIGNAL_WINDOW\((0x[0-9a-f]+),(\w+),(0x[0-9a-f]+),(\w+)\)", line.strip()
+                ).groups()
+                extra.append((int(win, 16), int(address, 16), name))
         for win, old, name in ((0x1c, 0x0c1d9095, "media"), (0x22, 0x0c1f1275, "find"),
                                (0x4a, 0x0c1712cd, "weather"), (0x1d, 0x0c177279, "timer"),
-                               (0x4d, 0x0c181d11, "stopwatch")):
+                               (0x4d, 0x0c181d11, "stopwatch"),
+                               (43, 0x0c1ecc65, "world"),
+                               (140, 0x0c1617b9, "calc"),
+                               (78, 0x0c2074d1, "calendar"),
+                               (71, 0x0c20465d, "camera"),
+                               (8, 0x0c1e6969, "health"),
+                               (54, 0x0c1b70ed, "settings"),
+                               (144, 0x0c158879, "alarm"), *extra):
             offset = bp.at(bp.WINDOW_TABLE + win * 0x30 + 0x1c)
             if u32(orig, offset) != old:
                 sys.exit("unexpected stock %s constructor" % name)
-            struct.pack_into("<I", raw, offset, (syms[name + "_create"] & 0xffffff) | 0x0c000001)
+            # The shared tail loads the constructor pointer from the word
+            # immediately following BL. Reject linker padding or changed stubs.
+            entry = syms[name + "_create"]
+            pos = entry - bp.FREE_START
+            if (entry & 3 or not 0 <= pos <= len(loader) - 12 or
+                    u32(loader, pos) & 0xff00ffff != 0x2400b510 or
+                    u32(loader, pos + 4) & 0xd000f800 != 0xd000f000 or
+                    u32(loader, pos + 8) != old | 0x20000001):
+                sys.exit("unexpected constructor stub for " + name)
+            struct.pack_into("<I", raw, offset, (entry & 0xffffff) | 0x0c000001)
     lend = bp.FREE_START + len(loader)
     if lend > bp.FREE_END: sys.exit("the loader (%d bytes) does not fit the free flash (%d bytes)" % (len(loader), bp.FREE_END - bp.FREE_START))
     if len(loader) > LOADER_MAX:

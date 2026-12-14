@@ -122,6 +122,21 @@ fi
 ((upload)) || exit 0
 (cd "$out" && shasum -a 256 -c "$name.bin.sha256" >/dev/null) || fail "checksum of $name.bin changed"
 
+# Review the actual bytes, including --upload-existing. Diagnostic variants
+# have no full UI and must not be mistaken for a regular release.
+if [[ -z "$variant" ]]; then
+  [[ -n "$stock" ]] || stock="$HOME/src/fit3-stock/stock-aza3.bin"
+  [[ -f "$stock" ]] || fail "STOCK is required for the AZA3 window comparison"
+  metadata="$out/$name.build-info.json"
+  [[ "$(json version < "$metadata")" == "$tag" ]] || fail "wrong version in build metadata"
+  [[ "$(json commit < "$metadata")" == "$(git -C "$repo" rev-parse HEAD)" ]] || fail "candidate belongs to another commit"
+  [[ "$(json variant < "$metadata")" == release ]] || fail "expected a production package"
+  candidate_sha=$(shasum -a 256 "$out/$name.bin" | cut -d' ' -f1)
+  [[ "$(json sha256 < "$metadata")" == "$candidate_sha" ]] || fail "candidate digest mismatch"
+  python3 -I "$here/qa_fit3_release.py" "$stock" "$out/$name.bin" || fail "screen or function QA incomplete. No files uploaded"
+  [[ "$(shasum -a 256 "$out/$name.bin" | cut -d' ' -f1)" == "$candidate_sha" ]] || fail "package changed during review"
+fi
+
 # 4. Upload to the Drive folder (made on first use), checking each file.
 token=$(drive_token)
 q_quote() { python3 -I -c 'import sys; print("\x27" + sys.argv[1].replace("\\", "\\\\").replace("\x27", "\\\x27") + "\x27")' "$1"; }

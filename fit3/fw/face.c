@@ -139,9 +139,15 @@ typedef struct { VFont f; const PFont *pf; void *hg; u8 quarters, hangul, narrow
 /* Load only the fonts used by this window. All offsets are relative to dw_ui.bin. */
 static const void *font_load(SmoothFont *f, u32 index) {
     if (f->glyphs) return &f->f;
-    const FontRecord *r=&FONT_RECORDS[index];
+    FontRecord record[4];
+    const FontRecord *r=&record[index%4];
     u32 file[4], n=0;
     if (lv_fs_open(file,IMG_DIR "ui.bin",2)) return 0;
+    if(lv_fs_seek(file,FONT_INDEX+index/4*sizeof record,0) ||
+       lv_fs_read(file,&record,sizeof record,&n) || n!=sizeof record ||
+       crc32_update(0,(const u8 *)record,n)!=FONT_RECORD_CRC[index/4]) {
+        lv_fs_close(file); return 0;
+    }
     SmoothGlyph *g=app_malloc(r->length);
     int ok=g && !lv_fs_seek(file,r->offset,0) && !lv_fs_read(file,g,r->length,&n) && n==r->length;
     lv_fs_close(file);
@@ -161,7 +167,7 @@ static void font_drop(SmoothFont *f,u32 n) {
 }
 #define HG_PATH "P:/nand/system/image/dw_hg.bin"
 #define HG_CACHE 48
-typedef struct { u32 file[4]; u8 ok, next, pad[2]; u16 cp[HG_CACHE]; u16 rows[HG_CACHE][HG_GLYPH_ROWS]; } HgReader;   /* file: lv_fs_file_t */
+typedef struct { u32 file[4]; u8 ok, next, pad[2]; PFont log; u16 table[HG_INDEX_LEN]; u16 cp[HG_CACHE]; u16 rows[HG_CACHE][HG_GLYPH_ROWS]; } HgReader;   /* file: lv_fs_file_t */
 static int hg_read(HgReader *g, u32 off, void *buf, u32 n) {
     u32 br = 0;
     return !lv_fs_seek(g->file, off, 0) && !lv_fs_read(g->file, buf, n, &br) && br == n;
@@ -170,7 +176,13 @@ static void hg_open(HgReader *g) {
     fill8(g, 0, sizeof *g);
     if (lv_fs_open(g->file, HG_PATH, 2)) return;                                /* LV_FS_MODE_RD */
     u32 h[2] = { 0, 0 };
-    if (hg_read(g, 0, h, 8) && h[0] == HGF_MAGIC && h[1] == HGF_CRC) g->ok = 1; else lv_fs_close(g->file);
+    if (hg_read(g, 0, h, 8) && h[0] == HGF_MAGIC && h[1] == HGF_CRC &&
+        hg_read(g,HGF_INDEX,g->table,sizeof g->table) &&
+        crc32_update(0,(const u8 *)g->table,sizeof g->table)==HG_INDEX_CRC) {
+        mcopy(&g->log,&PF_LOG,sizeof g->log);
+        g->log.bits=(const u8 *)(g->table+HG_LOG);
+        g->ok=1;
+    } else lv_fs_close(g->file);
 }
 static void hg_close(HgReader *g) { if (g->ok) lv_fs_close(g->file); g->ok = 0; }
 /* the 11 rows of a Hangul syllable or jamo (scripts/gen_fit3_hangul.py decode() is the same algorithm) */
@@ -181,15 +193,16 @@ static int hg_rows(HgReader *g, u32 cp, u16 *r) {
     u8 t[HG_GLYPH_ROWS];                                                        /* the row indices: 6 of the top, 5 of the bottom */
     if (cp - 0xac00u < 11172u) {
         u32 s = cp - 0xac00u, lv = s / 28u, v = lv % 21u; u8 b = 0; u16 ti = 0, bi = 0;
-        if (!hg_read(g, HGF_SYL + s, &b, 1) || !hg_read(g, HGF_LV_TOP + 2u * (HG_LV_START[lv] + (b & 7u)), &ti, 2)
-            || !hg_read(g, HGF_VT_BOT + 2u * (HG_VT_START[v * 28u + s % 28u] + (u32)(b >> 3)), &bi, 2)
+        if (!hg_read(g, HGF_SYL + s, &b, 1) || !hg_read(g, HGF_LV_TOP + 2u * (g->table[HG_LV+lv] + (b & 7u)), &ti, 2)
+            || !hg_read(g, HGF_VT_BOT + 2u * (g->table[HG_VT+v * 28u + s % 28u] + (u32)(b >> 3)), &bi, 2)
             || !hg_read(g, HGF_TOP + 6u * ti, t, 6) || !hg_read(g, HGF_BOT + 5u * bi, t + 6, 5)) return 0;
     } else if (!hg_read(g, HGF_JAMO + 11u * (cp - 0x3131u), t, 11)) return 0;
-    for (u32 i = 0; i < HG_GLYPH_ROWS; i++) r[i] = HG_ROWS[t[i]];
+    for (u32 i = 0; i < HG_GLYPH_ROWS; i++) r[i] = g->table[t[i]];
     g->cp[g->next] = (u16)cp; mcopy(g->rows[g->next], r, sizeof g->rows[0]); g->next = (u8)((g->next + 1) % HG_CACHE);
     return 1;
 }
 static i32 pf_find(const PFont *pf, u32 cp) {
+    if (!pf->cp) return cp-32u < pf->n ? (int)cp-32 : -1;
     i32 lo = 0, hi = (i32)pf->n - 1;
     while (lo <= hi) { i32 m = (lo + hi) / 2; u32 c = pf->cp[m]; if (c == cp) return m; if (c < cp) lo = m + 1; else hi = m - 1; }
     return -1;
@@ -240,6 +253,7 @@ static const u8 *pf_bitmap(const VFont *f, u32 letter) {
     return p->bmp;
 }
 static const void *pf_init(PixFont *p, const PFont *pf, u32 quarters, int hangul, int narrow) {
+    if (!pf->bits) return ROBOTO_MEDIUM(10);
     fill8(p, 0, sizeof *p); p->pf = pf; p->quarters = (u8)quarters; p->hangul = (u8)hangul; p->narrow = (u8)narrow;
     i32 asc = pf->base, desc = pf->h - pf->base;
     if (hangul) { if (asc < 9) asc = 9; if (desc < 2) desc = 2; }
@@ -274,6 +288,8 @@ typedef struct {
     PixFont f_clock2, f_label, f_tab, f_log, f_vox;
     SmoothFont digits[4];
     HgReader hg;
+    PFont latin[3];
+    u8 cells[PF_NBYTES];
 } Face;
 
 /* ---- small helpers ---- */
@@ -467,6 +483,10 @@ static u32 battery_percent(void)
     return float_percent((u32)rec[BAT_PERCENT] | (u32)rec[BAT_PERCENT+1] << 8 | (u32)rec[BAT_PERCENT+2] << 16 | (u32)rec[BAT_PERCENT+3] << 24);
 }
 
+static void step_text(char *b,u32 steps) {
+    if (steps >= 1000) putn(put(putn(b, steps / 1000, 1), ","), steps % 1000, 3);
+    else putn(b, steps, 1);
+}
 static void render_dashboard(Face *s) {
     char b[40], *p;
     i32 rt[12]; fill8(rt, 0, sizeof rt); rtc_get_time(rt);
@@ -517,8 +537,7 @@ static void render_dashboard(Face *s) {
         if (timestamp && score <= 100) putn(b, score, 1); else put(b, "--");
         TXT(s->stress, s->c_stress, b);
         u32 steps = steps_today();
-        if (steps >= 1000) putn(put(putn(b, steps / 1000, 1), ","), steps % 1000, 3);
-        else putn(b, steps, 1);
+        step_text(b,steps);
         TXT(s->steps, s->c_steps, b);
         /* One step is estimated at 0.75 m; round the daily total to tenths of km. */
         u32 tenths = steps / 400 * 3 + ((steps % 400) * 3 + 200) / 400;
@@ -660,11 +679,19 @@ static Face *face_create(lv_obj_t *root) {
     s->mode = MODE_CLOCK;
     s->rec = (u8 *)app_malloc(NOTICE_REC_SIZE);
     hg_open(&s->hg);
+    const PFont *templates[]={&PF_CLOCK,&PF_LABEL,&PF_TAB};
+    const u16 offsets[]={PF_CLOCK_OFF,PF_LABEL_OFF,PF_TAB_OFF};
+    int loaded=s->hg.ok && hg_read(&s->hg,HGF_LATIN,s->cells,sizeof s->cells) &&
+               crc32_update(0,s->cells,sizeof s->cells)==PF_CRC;
+    for(int i=0;i<3;i++) {
+        mcopy(&s->latin[i],loaded?templates[i]:&s->hg.log,sizeof(PFont));
+        if(loaded) s->latin[i].bits=s->cells+offsets[i];
+    }
     for (u32 i=0;i<4;i++) font_load(&s->digits[i],i);
     s->now = lv_tick_get(); settings_load(s);
-    const void *F_CLOCK2 = pf_init(&s->f_clock2, &PF_CLOCK, 8, 0, 0);
-    const void *F_LABEL = pf_init(&s->f_label, &PF_LABEL, 4, 0, 1), *F_TAB = pf_init(&s->f_tab, &PF_TAB, 4, 0, 0), *F_LOG = pf_init(&s->f_log, &PF_LOG, 4, 1, 0);
-    const void *F_VOX = pf_init(&s->f_vox, &PF_LOG, 5, 1, 0);
+    const void *F_CLOCK2 = pf_init(&s->f_clock2, &s->latin[0], 8, 0, 0);
+    const void *F_LABEL = pf_init(&s->f_label, &s->latin[1], 4, 0, 1), *F_TAB = pf_init(&s->f_tab, &s->latin[2], 4, 0, 0), *F_LOG = pf_init(&s->f_log, &s->hg.log, 4, 1, 0);
+    const void *F_VOX = pf_init(&s->f_vox, &s->hg.log, 5, 1, 0);
     s->f_vox.hg = s->f_log.hg = &s->hg;
 
     set_bg_color(root, PAPER); set_bg_opa(root, 255);
