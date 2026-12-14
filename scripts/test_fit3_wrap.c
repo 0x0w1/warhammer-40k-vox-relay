@@ -20,7 +20,7 @@ int main(int argc, char **argv) {
             m = T;
         }
         tx_wrap(&Q, m, accent);
-        for (u32 q = Q.head; q != Q.tail; q++) printf("%u|%s\n", Q.q[q % TX_QUEUE].accent, Q.q[q % TX_QUEUE].t);
+        for (u32 q = Q.head; q != Q.tail; q++) printf("%u|%s\n", Q.q[q % TX_PENDING].accent, Q.q[q % TX_PENDING].t);
         printf("--\n");
     }
     return 0;

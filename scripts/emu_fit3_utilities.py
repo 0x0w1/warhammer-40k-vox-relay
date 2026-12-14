@@ -282,6 +282,10 @@ def exercise(image, lang, out, win, theme, stock=False):
             check_text("128 × 24", "3,072")
             tap(20)
             check_text("0")
+            # A chained operator shows the running result, not the last operand.
+            for k in (32, 35, 33, 35, 34, 39):
+                tap(k)
+            check_text("3 + 3", "6")
         if win == 78:
             check_text("DEC 2026", "Team sync", "14:30")
             tap(11)
@@ -289,6 +293,13 @@ def exercise(image, lang, out, win, theme, stock=False):
             tap(10)
             tap(34)
             check_text("DEC 2026", "Team sync")
+            # Found event days are drawn at once after a day tap, without
+            # waiting for the one-day-per-tick scan again.
+            s.settle(85)
+            tap(35)
+            dots = [o for o in children(e, children(e, root)[-1])
+                    if struct.unpack("<4i", e.read(o + 20, 16))[2:] == tuple(v + 4 for v in struct.unpack("<4i", e.read(o + 20, 16))[:2])]
+            assert len(dots) == 5, len(dots)
         if win == 54:
             for k in range(20, 31):
                 tap(k)
@@ -315,6 +326,19 @@ def exercise(image, lang, out, win, theme, stock=False):
             assert alarms[0][4] == 0
             tap(1)
             assert ("edit", 0) in sent
+            # With no alarms the notice is drawn above the opaque list box.
+            e.call(0x2C27B164, root, max_insns=30000000)
+            alarms.clear()
+            e.stub(0x2C156080, 0)
+            root = e.call((create | 0x20000000) & ~1, 0, 0, 0, 0, max_insns=30000000)
+            e.w32(0x200FB4E4 + win * 48 + 16, root)
+            s.show(root)
+            e.call(0x2C2782A8, root)
+            s.settle(6)
+            check_text("NO LOCAL ALARMS")
+            paper = struct.unpack_from("<H", s.fb, 2 * (180 * 256 + 4))[0]
+            assert any(struct.unpack_from("<H", s.fb, 2 * (y * 256 + x))[0] != paper
+                       for y in range(172, 189) for x in range(40, 216)), "NO LOCAL ALARMS is hidden"
         if win == 71:
             tap(20)
             assert e.u8(0x200FADC5) == 1

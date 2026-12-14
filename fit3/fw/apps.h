@@ -24,7 +24,7 @@ typedef struct {
     SmoothFont fonts[FONT_UTILITY+1];
     u16 ink, dim, dark;
     u8 app, changed, building, clock12, original, root_scroll, timer_skin, history;
-    int month; u32 selected;
+    int month, cal_month; u32 selected, cal_seen, cal_events;
     u32 state, refreshed, progress, level;
     char time[6], cache[8][80];
     PixFont korean; HgReader hg;
@@ -96,8 +96,9 @@ static void app_tap(lv_event_t *e) {
                 absolute?(key==LOUDER?volume+1:volume-1):1);
             return;
         }
+        /* VOLUME opens AZA3's slider panel. skin_page leaves the screen to it
+           while it is open (p[656]) and restores the skin when it closes. */
         target=NODE(p,key==PREVIOUS?40:key==NEXT?36:key==VOLUME?44:28);
-        if (key==VOLUME) native_page(a); /* the volume slider is a separate native panel */
         break;
     case APP_FIND: target=NODE(p,4); event=EV_CLICKED; break;
     case APP_TIMER:
@@ -424,10 +425,10 @@ static char *temperature(char *b,int v) {
     if (v<0) { *b++='-'; v=-v; }
     return put(putn(b,v,2),"°");
 }
-static void local_hm(char *b,const u8 *w,u32 stamp) {
+static void local_hm(AppSkin *a,char *b,const u8 *w,u32 stamp) {
     /* Use the stock weather timezone conversion, including half-hour offsets. */
-    u32 sec=F(0x2c16e670,u32,(u32,const u8 *))(stamp,w+248);
-    put2(put(put2(b,sec/3600%24),":"),sec/60%60);
+    u32 sec=F(0x2c16e670,u32,(u32,const u8 *))(stamp,w+248), h=sec/3600%24;
+    put2(put(put2(b,a->clock12?(h+11)%12+1:h),":"),sec/60%60);
 }
 static int weather_art(AppSkin *a,int x,int y,u8 kind,int day,int small) {
     /* AZA3 condition names at 0x2c2dcba4, independent of locale. */
@@ -472,12 +473,12 @@ static void skin_weather(AppSkin *a,u8 *p) {
     one_line(b,(char *)w+29,165,11);
     lv_obj_t *city=label(a,12,69,165,FONT_TITLE,WHITE_INK,ALIGN_LEFT,b);
     lv_obj_set_size(city,165,20);
-    local_hm(b,w,WORD(w,224));
+    local_hm(a,b,w,WORD(w,224));
     label(a,180,69,64,FONT_TINY,MUTED,ALIGN_RIGHT,b);
     int icon=weather_art(a,57,159,w[221],w[264],0);
     int temp=*(short *)(w+228);
     temperature(b,temp);
-    label(a,113,148,141,temp<=-100?FONT_FRACTION:FONT_TEMP,WHITE_INK,ALIGN_CENTER,b);
+    label(a,113,148,141,FONT_TEMP,WHITE_INK,ALIGN_CENTER,b);
     static const char *const desc[]={"CLOUDY","CLEAR","RAIN","SNOW","HAIL","PARTLY CLOUDY","CLEAR","PARTLY CLOUDY"};
     label(a,0,211,256,FONT_MENU,a->ink,ALIGN_CENTER,icon<0?"":desc[icon]);
     char *t=temperature(put(b,"H "),*(short *)(w+230));
@@ -489,7 +490,7 @@ static void skin_weather(AppSkin *a,u8 *p) {
         u8 *hour=w+336+12*i;
         if (WORD(hour,0)<=WORD(w,224)) continue;
         int x=40+58*col++;
-        local_hm(b,w,WORD(hour,0));
+        local_hm(a,b,w,WORD(hour,0));
         label(a,x-29,295,58,FONT_TINY,MUTED,ALIGN_CENTER,b);
         weather_art(a,x,330,hour[4],hour[8],1);
         temperature(b,*(short *)(hour+6));
@@ -503,7 +504,11 @@ static u32 page_state(AppSkin *a,u8 *p) {
     case APP_FIND: return p[13];
     case APP_WEATHER: return p[108]+(lv_tick_get()/60000u)*256;
     case APP_HEALTH: return lv_tick_get()/5000;
-    case APP_CALENDAR: case APP_WORLD: return lv_tick_get()/60000;
+    /* The header clock text ("HH:MM", from the RTC): city times turn with
+       its minute, the calendar with its hour (the ones digit changes every
+       hour, and skin_page clears only time[0]). */
+    case APP_WORLD: return a->time[3]+256*a->time[4];
+    case APP_CALENDAR: return a->time[1];
     case APP_CAMERA: return *(volatile u8 *)0x200fadc4 | (*(volatile u8 *)0x200fadc5<<8);
     case APP_ALARM: case APP_SETTINGS: case APP_CALC: return 0;
     case APP_TIMER: return p[576]+256*WORD(p,564);

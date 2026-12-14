@@ -81,6 +81,7 @@ typedef struct { u32 timestamp; short timezone; u8 score, rest[9]; } StressRecor
 #define HELMET_HOLD_MS 5000u
 #define EV_PRESS_LOST 3
 #define EV_RELEASED 8
+#define EV_SHORT_CLICKED 4                                              /* released before the long press; CLICKED also follows a hold */
 #define FL_PRESS_LOCK (1u << 13)
 #define SPIN_FRAMES 16
 #define SPIN_MS (2000u / SPIN_FRAMES)
@@ -129,9 +130,9 @@ typedef struct { VFont f; const PFont *pf; void *hg; u8 quarters, hangul, narrow
 
 /* ---- Hangul: the large tables are a file on the watch (fit3/fw/dw_hg.bin), read a glyph at a time ----
  * The loader lives in flash whose bytes the stock firmware also copies into RAM as the initial values of its variables (the boot copies 0x2c3a03a4..0x2c3b6ff8
- * to 0x200e7688..0x200fe2dc; our "free" flash is the middle of it, zeros in stock). A loader longer than 38,996 bytes (v0.5.0, installed on a watch) made the
- * update fail at 25 % and roll back, so it stays well under that: the 27 KB of Hangul tables are read from storage through LVGL's file system, and the last
- * HG_CACHE glyphs are kept. A missing or different file shows '?' for Hangul. */
+ * to 0x200e7688..0x200fe2dc; our "free" flash is the middle of it, zeros in stock). The v0.5.0 update (38,996 bytes of loader) failed at 25 % because
+ * /nand/system was full, not because of this; the loader still stays under LOADER_MAX (scripts/build_fit3_fw.py). The 27 KB of Hangul tables are read from
+ * storage through LVGL's file system, and the last HG_CACHE glyphs are kept. A missing or different file shows '?' for Hangul. */
 #define lv_fs_open(f, path, mode) F(0x2c28c544, u32, (void *, const char *, u32))(f, path, mode)
 #define lv_fs_read(f, buf, n, br) F(0x2c28c274, u32, (void *, void *, u32, u32 *))(f, buf, n, br)
 #define lv_fs_seek(f, pos, wh)    F(0x2c28c424, u32, (void *, u32, u32))(f, pos, wh)
@@ -280,10 +281,11 @@ typedef struct {
     char tmp[128], vox_hm[6];
     lv_obj_t *seconds, *distance, *unit, *caption[4], *heart, *stress, *plate, *helm, *date, *clock, *ampm, *battery, *bat_cap, *bat_fill, *pct, *steps, *rule, *logtitle, *voxhdr, *row[ROWS];
     lv_obj_t *big, *sub, *key[2], *key_lab[2], *fx;
-    lv_timer_t *timer, *spin_timer;
+    lv_timer_t *timer, *spin_timer, *ch_timer;
     u8 helmet_held; u32 helmet_press_t;
     u8 fx_kind, fx_i, fx_n, spin_i; u32 fx_t, fx_ms, spin_t, status_t;
     u8 label_language;
+    u16 c_color[ROWS];                                                           /* the colour last set on each log row, + 1 */
     char c_seconds[4], c_distance[16], c_heart[5], c_stress[5], c_date[20], c_clock[12], c_ampm[4], c_pct[6], c_steps[20], c_vox[32],  c_row[ROWS][TX_LINE_BYTES + 2], c_big[10], c_sub[24];
     PixFont f_clock2, f_label, f_tab, f_log, f_vox;
     SmoothFont digits[4];
@@ -548,6 +550,10 @@ static void render_dashboard(Face *s) {
 
 }
 
+/* LVGL repaints a label on every colour call, even the same colour. The log renders every tick. */
+static void row_color(Face *s, u32 r, u16 c) {
+    if (s->c_color[r] != (u16)(c + 1u)) { s->c_color[r] = (u16)(c + 1u); set_text_color(s->row[r], c); }
+}
 static void render(Face *s) {
     u32 t = s->theme; char b[40], *p;
     if (s->mode != MODE_VOX) render_dashboard(s);
@@ -566,16 +572,17 @@ static void render(Face *s) {
             if (idx < s->hist_n) {
                 const Line *l = &s->hist[(s->hist_next + LOG_HISTORY - s->hist_n + idx) % LOG_HISTORY];
                 int old = idx + 1 < s->hist_n;
-                TXT(lab, s->c_row[r], l->t); set_text_color(lab, l->accent ? (old ? MUTED : WHITE_INK) : (old ? MUTED : FACE_INK[t]));
+                TXT(lab, s->c_row[r], l->t); row_color(s, r, l->accent ? (old ? MUTED : WHITE_INK) : (old ? MUTED : FACE_INK[t]));
             } else if (idx > s->hist_n) { TXT(lab, s->c_row[r], ""); }
             else if (s->typing) {
                 char lb[TX_LINE_BYTES + 2]; mcopy(lb, s->cur.t, s->cur_len); lb[s->cur_len] = '_'; lb[s->cur_len + 1] = 0;
-                TXT(lab, s->c_row[r], lb); set_text_color(lab, s->cur.accent ? WHITE_INK : FACE_INK[t]);
-            } else { TXT(lab, s->c_row[r], ((s->now / 500) & 1) ? "> _" : "> "); set_text_color(lab, MUTED); }
+                TXT(lab, s->c_row[r], lb); row_color(s, r, s->cur.accent ? WHITE_INK : FACE_INK[t]);
+            } else { TXT(lab, s->c_row[r], ((s->now / 500) & 1) ? "> _" : "> "); row_color(s, r, MUTED); }
         }
     } else if (s->mode == MODE_CHRONO) {
         u32 ms = s->ch_ms + (s->ch_run ? s->now - s->ch_ref : 0), pm = PRESET_MIN[s->ch_preset], target = pm * 60000u;
         u32 disp = target ? (ms < target ? (target - ms + 999u) / 1000u : 0) : ms / 1000u;
+        if (disp > 5999u) disp = 5999u;                                          /* MM:SS: stop at 99:59 rather than wrap */
         p = put2(b, disp / 60u); p = put(p, ":"); put2(p, disp % 60u); TXT(s->big, s->c_big, b);
         if (pm) { p = put(b, "COUNTDOWN "); p = putn(p, pm, 1); put(p, "M"); } else put(b, "STOPWATCH");
         TXT(s->sub, s->c_sub, b);
@@ -607,9 +614,9 @@ static void check_helmet_hold(Face *s, u32 now) {
     apply_theme(s); place_clock(s); show_mode(s); render(s);
 }
 static void on_helmet(lv_event_t *e) {
-    Face *s = (Face *)lv_event_get_user_data(e);
-    if (s->mode == MODE_VOX) return;
-    switch (lv_event_get_code(e)) {
+    Face *s = (Face *)lv_event_get_user_data(e); u32 code = lv_event_get_code(e);
+    if (code == EV_DELETE || s->mode == MODE_VOX) return;
+    switch (code) {
     case EV_PRESSED: s->helmet_press_t = lv_tick_get(); s->helmet_held = 1; break;
     case EV_RELEASED:
         check_helmet_hold(s, lv_tick_get()); /* release between two face ticks */
@@ -627,13 +634,14 @@ static void on_mode_title(lv_event_t *e) {
 }
 static void on_key(lv_event_t *e) {
     Face *s = (Face *)lv_event_get_user_data(e); lv_obj_t *o = lv_event_get_target(e); u32 code = lv_event_get_code(e);
-    if (code != EV_CLICKED && code != EV_LONG_PRESSED) return;
+    if (code != EV_SHORT_CLICKED && code != EV_LONG_PRESSED) return;           /* CLICKED also follows a hold */
     int k = o == s->key[1]; s->now = lv_tick_get();
     if (code == EV_LONG_PRESSED && !k) return;
     motor_once(1, 1);
     if (s->mode == MODE_CHRONO) {
         if (!k) { if (s->ch_run) { s->ch_ms += s->now - s->ch_ref; s->ch_run = 0; } else { s->ch_ref = s->now; s->ch_run = 1; } }
-        else { s->ch_run = 0; s->ch_ms = 0; if (code == EV_CLICKED) s->ch_preset = (u8)((s->ch_preset + 1) % 6); }
+        else { s->ch_run = 0; s->ch_ms = 0; if (code == EV_SHORT_CLICKED) s->ch_preset = (u8)((s->ch_preset + 1) % 6); }
+        if (s->ch_run && s->ch_timer) lv_timer_resume(s->ch_timer);
     } else if (s->mode == MODE_TALLY) {
         if (!k) s->tally++; else s->tally = (code == EV_LONG_PRESSED || !s->tally) ? 0 : s->tally - 1;
         s->dirty = 1; s->dirty_t = s->now;
@@ -641,20 +649,26 @@ static void on_key(lv_event_t *e) {
     show_mode(s); render(s);
 }
 /* ================= clock tick ================= */
+/* face_run(0) pauses tick while the face is hidden or the screen is off. A running CHRONO keeps this one-second timer, which alone ends a countdown. */
+static void chrono_tick(lv_timer_t *t) {
+    Face *s = (Face *)timer_user_data(t);
+    s->now = lv_tick_get();
+    if (s->ch_run && PRESET_MIN[s->ch_preset] && s->ch_ms + (s->now - s->ch_ref) >= (u32)PRESET_MIN[s->ch_preset] * 60000u) {
+        s->ch_run = 0; s->ch_ms = 0; motor_once(4, 1); tx_wrap(&s->q, "[CHRONO] TIME UP!", 1); show_mode(s);
+    }
+    if (!s->ch_run) lv_timer_pause(t);
+}
 static void tick(lv_timer_t *tm) {
     Face *s = (Face *)timer_user_data(tm);
     s->now = lv_tick_get();
     check_helmet_hold(s, s->now);
     if (s->keep_on) wm_touch_keepalive();
-    if (s->ch_run && PRESET_MIN[s->ch_preset] && s->ch_ms + (s->now - s->ch_ref) >= (u32)PRESET_MIN[s->ch_preset] * 60000u) {
-        s->ch_run = 0; s->ch_ms = 0; motor_once(4, 1); tx_wrap(&s->q, "[CHRONO] TIME UP!", 1); show_mode(s);
-    }
     if (!s->typing && s->q.head != s->q.tail) {
-        mcopy(&s->cur, &s->q.q[s->q.head++ % TX_QUEUE], sizeof(Line));
+        mcopy(&s->cur, &s->q.q[s->q.head++ % TX_PENDING], sizeof(Line));
         s->cur_len = 0; s->typing = 1;
     } else if (s->typing) {
         u8 c = (u8)s->cur.t[s->cur_len];
-        if (c) s->cur_len += tx_len(c);
+        if (c) { s->cur_len += tx_len(c); if (s->q.tail - s->q.head > 3) while (s->cur.t[s->cur_len]) s->cur_len++; }
         else {
             mcopy(&s->hist[s->hist_next], &s->cur, sizeof(Line));
             s->hist_next = (s->hist_next + 1) % LOG_HISTORY;
@@ -733,7 +747,7 @@ static Face *face_create(lv_obj_t *root) {
     }
     lv_obj_add_event_cb(s->date, on_mode_title, 4, s); /* LV_EVENT_SHORT_CLICKED, excludes holds */
     lv_obj_add_flag(s->logtitle, FL_CLICKABLE);
-    lv_obj_add_event_cb(s->logtitle, on_mode_title, EV_CLICKED, s);
+    lv_obj_add_event_cb(s->logtitle, on_mode_title, EV_SHORT_CLICKED, s);   /* a hold opens RITES (home.c) */
     s->fx = lv_img_create(root); lv_obj_set_pos(s->fx, 0, 0); show(s->fx, 0);   /* last: on top of everything */
 
     apply_theme(s); place_clock(s); show_mode(s);
@@ -744,6 +758,8 @@ static Face *face_create(lv_obj_t *root) {
     s->spin_timer = lv_timer_create(spin_tick, SPIN_MS, s);
     wm_set_screen_off_disabled(s->keep_on);
     s->timer = lv_timer_create(tick, TICK_MS, s);
+    s->ch_timer = lv_timer_create(chrono_tick, 1000, s);
+    if (s->ch_timer) lv_timer_pause(s->ch_timer);
     render(s);
     return s;
 }
@@ -757,6 +773,7 @@ static void face_run(Face *s, int on) {
 static void face_enter(Face *s) {
     if (!s) return;
     u8 th = s->theme; settings_load(s);
+    wm_set_screen_off_disabled(s->keep_on);
     s->now = lv_tick_get();
     if (th != s->theme) { apply_theme(s); show_mode(s); }
     scan_notices(s, 1);
@@ -767,6 +784,7 @@ static void face_destroy(Face *s) {
     wm_set_screen_off_disabled(0);
     if (s->spin_timer) lv_timer_del(s->spin_timer);
     if (s->timer) lv_timer_del(s->timer);
+    if (s->ch_timer) lv_timer_del(s->ch_timer);
     if (s->dirty) settings_save(s);
     while (s->groups) { NoticeGroup *next = s->groups->next; app_free(s->groups); s->groups = next; }
     if (s->rec) app_free(s->rec);

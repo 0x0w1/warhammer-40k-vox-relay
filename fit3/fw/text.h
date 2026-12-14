@@ -9,9 +9,10 @@
 #define TX_LINE_W 225                                                    /* the width of a log row */
 #define TX_LINE_BYTES 46                                                 /* 15 Hangul syllables in UTF-8 and the NUL */
 #define TX_QUEUE 8
+#define TX_PENDING 32                                                    /* log lines waiting to be typed: a burst of messages keeps its first lines */
 
 typedef struct { char t[TX_LINE_BYTES]; u8 accent, pad[3]; } Line;
-typedef struct { Line q[TX_QUEUE]; u32 head, tail; } LineQ;
+typedef struct { Line q[TX_PENDING]; u32 head, tail; } LineQ;
 
 static u32 tx_len(u8 c) { return c < 0xc0u ? 1u : c < 0xe0u ? 2u : c < 0xf0u ? 3u : 4u; }
 static int tx_hangul(u32 cp) { return cp - 0xac00u < 11172u || cp - 0x3131u < 51u; }
@@ -46,8 +47,8 @@ static void tx_wrap(LineQ *q, const char *text, u8 accent) {
     for (;;) {
         while (text[i] == ' ' || text[i] == '\n') i++;
         if (!text[i] && !first) break;
-        if (q->tail - q->head >= TX_QUEUE) q->head++;
-        Line *l = &q->q[q->tail++ % TX_QUEUE];
+        if (q->tail - q->head >= TX_PENDING) q->head++;
+        Line *l = &q->q[q->tail++ % TX_PENDING];
         u32 p = 0, w = 0;
         if (!accent && first) { l->t[0] = '>'; l->t[1] = ' '; p = 2; w = 2 * TX_CW_ASCII; }
         u32 w0 = w; first = 0;

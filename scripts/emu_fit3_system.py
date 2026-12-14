@@ -218,15 +218,21 @@ def exercise(image, lang, out, win, theme, stock=False):
     # to it. A null argument requests immediate closure of both windows.
     # Supply one type-35 text record via the inbox services, never via UI labels.
     arg = 0
+    # Theme 3 replays the popup and the call with Hangul: the VOX glyph file draws it.
+    korean = theme == 3 and not stock and win in (0x19, 0x92)
+    note_title, note_body, note_app = ("김민지", "도착했어 ok 지금 역 앞에서 기다리고 있어", "카카오톡") if korean else ("Alex Kim", "See you at the station at 8.", "KakaoTalk")
+    opened = []
+    fs_open = s._fs_open
+    e.hook(0x2C28C544, lambda em: opened.append(e.cstr(em.arg(1))) or fs_open(em))
     if win in (0x18, 0x19):
         record = bytearray(0x568)
         record[0] = 35
         struct.pack_into("<I", record, 0x118, 777)
         struct.pack_into("<I", record, 0x124, 123)
         for offset, data in (
-            (0x1B8, b"Alex Kim"),
-            (0x25A, b"See you at the station at 8."),
-            (0x47C, b"KakaoTalk"),
+            (0x1B8, note_title.encode()),
+            (0x25A, note_body.encode()),
+            (0x47C, note_app.encode()),
         ):
             record[offset : offset + len(data)] = data
 
@@ -307,7 +313,7 @@ def exercise(image, lang, out, win, theme, stock=False):
         def call_record(em):
             notice(em)
             e.w32(em.arg(0) + 280, 77)
-            e.write(em.arg(0) + 432, b"Alex Kim\0")
+            e.write(em.arg(0) + 432, ("엄마" if korean else "Alex Kim").encode() + b"\0")
             return 1
 
         e.hook(0x2C0ED22C, call_record)
@@ -374,7 +380,7 @@ def exercise(image, lang, out, win, theme, stock=False):
         def labels(parent):
             for child in children(e, parent):
                 if e.u32(child) == 0x2C388A94:
-                    yield e.cstr(e.call(0x2C28DF00, child))
+                    yield e.cstr(e.call(0x2C28DF00, child)).encode("latin1").decode("utf-8", "replace")
                 else:
                     yield from labels(child)
 
@@ -385,12 +391,13 @@ def exercise(image, lang, out, win, theme, stock=False):
             0x1E: {"30", "secs", "1", "2", "5", "10", "mins"},
             0x20: {"00:00", "10m "},
         }
-        assert expected.get(win, {"Alex Kim"}) <= set(content), (win, content)
+        assert expected.get(win, {note_title}) <= set(content), (win, content)
     if win in (0x18, 0x19):
         if not stock:
-            assert "See you at the station at 8." in content, content
+            assert note_body in content, content
             if win == 0x19:
-                assert {"KakaoTalk", "OPEN", "NOTIFICATION"} <= set(content), content
+                assert {note_app, note_app[0], "OPEN", "NOTIFICATION"} <= set(content), content
+                assert any(p.endswith("dw_hg.bin") for p in opened) == korean, opened
                 # The passive preview must leave OPEN to the stock popup.
                 parent = children(e, root)[0]
                 assert e.u32(parent + 36) & 2
@@ -639,7 +646,8 @@ def exercise(image, lang, out, win, theme, stock=False):
     if win == 0x92 and not stock:
         incoming = children(e,root)[-1]
         keys = children(e,incoming)[-2:]
-        assert e.cstr(e.call(0x2C28DF00,children(e,incoming)[4])) == "Alex Kim"
+        assert e.cstr(e.call(0x2C28DF00,children(e,incoming)[4])).encode("latin1").decode() == ("엄마" if korean else "Alex Kim")
+        assert any(p.endswith("dw_hg.bin") for p in opened) == korean, opened
         clicks = []
         e.hook(0x2C10F2F0,lambda em:clicks.append("reject") or 0)
         e.hook(0x2C0EBB00,lambda em:clicks.append(("dismiss",em.arg(0))) or 0)

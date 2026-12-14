@@ -325,8 +325,10 @@ def parse_languages(spec):
 
 # The "free" flash 0x2c3a0524.. is the middle of the stock firmware's .data initialisers: the boot copies 0x2c3a03a4..0x2c3b6ff8 into RAM 0x200e7688..
 # (image header +0x5c..+0x64), so the loader's bytes also become initial values of RAM variables. That was once blamed for the failed installs; the watch's
-# update log showed the real cause (a full /nand/system, see strip_languages). The limit stays as a guard: no loader larger than this has been tested.
-LOADER_MAX = 38996
+# update log showed the real cause (a full /nand/system, see strip_languages). The limit stays as a guard against unplanned growth. It was 38,996 bytes
+# (v0.5.0) until v0.18.0, whose fixes (Hangul in system popups, the CHRONO timer, calculator and calendar) needed 39,324. The owner raised it on
+# 2026-12-14 knowing that no build after v0.8.3 has run on a watch: check the first install of a larger loader on a real Fit3.
+LOADER_MAX = 39400
 HG_BLOB = os.path.join(ROOT, "fit3", "fw", "dw_hg.bin")                   # the Hangul tables of fit3/fw/face.c (scripts/gen_fit3_fonts.py)
 FLASH_MIN, FLASH_MAX = 10 << 20, 40 << 20                              # what fit3-toolkit f3_flash.py accepts as a package ("a package is about 18 MB")
 FX_TEMPLATE = "/nand/system/font/language_en.res"                         # the entry whose kind and attribute an added file takes (a plain file under /nand/system)

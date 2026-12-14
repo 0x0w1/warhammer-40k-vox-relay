@@ -159,7 +159,8 @@ def main(argv):
         for c in children(e, o): yield c; yield from walk(c)
     def labels(): return {o: e.cstr(e.call(A["label_get_text"], o), 128).encode("latin1").decode("utf-8", "replace") for o in walk(scr) if e.u32(o) == A["label_class"]}
     def by_text(t): return next((o for o, x in labels().items() if x == t), None)
-    click = lambda o: e.call(A["event_send"], o, 7, 0, max_insns=400_000_000)
+    def click(o):   # a tap as LVGL 8 delivers it: SHORT_CLICKED, then CLICKED
+        for code in (4, 7): e.call(A["event_send"], o, code, 0, max_insns=400_000_000)
     res = []
     def check(ok, what): res.append(bool(ok)); print("PASS" if ok else "FAIL", what)
     def frame_check(prefix, label):
@@ -286,6 +287,24 @@ def main(argv):
     mode_title = by_text("CHRONO")
     check(by_text("CHRONO") and by_text("STOPWATCH") and by_text("GO"), "date opens CHRONO")
     redraw(); s.png(os.path.join(out, "chrono.png"), 2)
+    def key(name):
+        return next(o for o in walk(scr) if any(e.u32(c) == A["label_class"] and e.cstr(e.call(A["label_get_text"], c)) == name
+                                                for c in children(e, o)))
+    set_key = key("SET")
+    for code in (5, 7): e.call(A["event_send"], set_key, code, 0, max_insns=400_000_000)   # a hold: LONG_PRESSED, then CLICKED on release
+    run(2)
+    check(by_text("STOPWATCH") and by_text("00:00"), "holding SET resets CHRONO and keeps the preset")
+    click(set_key); run(2)
+    check(by_text("COUNTDOWN 1M") and by_text("01:00"), "a tap on SET selects the next preset")
+    click(key("GO")); run(2)
+    prior = len(pulses)
+    e.call(0x2c1dc4b4, 0, 2, 0, 0, max_insns=400_000_000)                      # LCD off: face_run(0) pauses the face's timers
+    s.tick += 61000; e.call(TIMER_HANDLER, max_insns=4_000_000_000)
+    check(len(pulses) > prior and pulses[-1] == (4, 1), "a countdown still ends and vibrates while the screen is off")
+    e.call(0x2c1dc4b4, 0, 3, 0, 0, max_insns=400_000_000); run(2)
+    check(by_text("01:00") and by_text("GO"), "CHRONO is reset after the countdown ends")
+    for _ in range(5): click(set_key); run(1)
+    check(by_text("STOPWATCH"), "five more taps on SET return to the stopwatch")
     click(mode_title); run(2)
     check(by_text("TALLY") and by_text("0000") and by_text("+1"), "CHRONO title opens TALLY")
     for hour, period in ((0, "AM"), (12, "PM")):

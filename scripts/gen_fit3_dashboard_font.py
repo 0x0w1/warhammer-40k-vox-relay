@@ -14,23 +14,28 @@ ROOT = Path(__file__).resolve().parents[1]
 FONT = ROOT / 'build/fonts/JetBrainsMono.ttf'
 
 
-def generate(binary=False):
+def faces():
+    """(name, pixel size, characters) of every table in dw_ui.bin, in FONT_* order."""
     digits = '0123456789'
     faces = [('TIME', 64, digits + ':-'), ('STEPS', 28, digits + ','),
              ('VALUE', 26, digits + '~.:-'), ('SMALL', 20, digits + ' :.%~-kmAMPJanFebMarAprMayJunJulAugSepOctNovDec')]
     normal = ''.join(map(chr, range(32,127)))+'°'
     faces += [('MENU',17,normal+'×÷'), ('TITLE',18,normal), ('INFO',15,normal),
-              ('TIMER',46,digits+':'), ('WATCH',51,digits+':'), ('FRACTION',31,digits+'.'),
+              ('TIMER',46,digits+':'), ('WATCH',51,digits+':'), ('FRACTION',31,digits+'.:'),
               ('TEMP',56,digits+'-°'), ('TRACK',21,normal), ('FIND',23,'READYING OFL'),
               ('TINY',13,digits+':-'), ('RITES',16,'/ RITESOFAC>'), ('ART',0,''),
               ('LARGE',36,digits+':,.+-'), ('TOTAL',43,digits+','),
               ('KEY',22, digits+'AC+-.%=×÷±'), ('LAPHEAD',17,'LAP HISTORYBCK'), ('LAPNUM',15,digits+'LAP :.'),
               ('LAPTIME',34,digits+':.'), ('LAPSPLIT',19,digits+':.'), ('UTILITY',0,''), ('PERCENT',44,digits+'%-'),
               ('STATUS',17,normal), ('HOUR',19,digits+':'), ('PIN',22,digits+'Disconnected'), ('SIGNAL',0,''), ('BPM',54,digits+'-'), ('SCORE',46,digits+'-:'), ('BODY',19,normal), ('ALARMTIME',44,digits+': AMP'), ('ALERTRING',0,''), ('QUICK',0,''), ('QUICKTEXT',15,normal), ('QUICKTIME',23,digits+':'), ('CALLER',25,normal), ('REST',37,digits+'h m'), ('CAPTION',14,normal)]
+    return faces
+
+
+def generate(binary=False):
     data = bytearray()
     lines = ['/* Generated JetBrains Mono and RITES masks. See third_party/JetBrainsMono-OFL.txt. */']
     records = []
-    for name, size, chars in faces:
+    for name, size, chars in faces():
         font = ImageFont.truetype(str(FONT), size or 16)
         if not name.startswith("LAP") and name not in ("PERCENT","STATUS","HOUR","PIN","BPM","SCORE","BODY","ALARMTIME","QUICKTEXT","QUICKTIME","CALLER","REST","CAPTION"): font.set_variation_by_axes([700])
         metrics, bitmap = [], []

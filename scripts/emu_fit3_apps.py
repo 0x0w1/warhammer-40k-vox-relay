@@ -133,7 +133,9 @@ def exercise(image, lang, out, win, theme, stock=False):
             expected = {
                 28: {"Midnight Signal","Orbit Choir","01:48","03:45"},
                 34: {"RINGING","STOP"},
-                74: {"SEOUL","21:00","08°","CLOUDY","22:00","23:00","00:00","01:00","07°","05°"},
+                # Weather times follow the 12-hour setting (odd themes) like the header.
+                74: {"SEOUL","08°","CLOUDY","07°","05°"} | ({"09:00","10:00","11:00","12:00","01:00"} if theme % 2 else
+                                                            {"21:00","22:00","23:00","00:00","01:00"}),
                 29: {"REMAINING","04:36","/ 10:00","CANCEL","PAUSE"},
                 77: {"RUNNING","03:42",".58","LAP 03","01:12.18","01:14.26","01:16.14","LAP","PAUSE"}
             }[win]
@@ -341,7 +343,7 @@ def check_routes(image):
     e.w32(0x200fb4e4+7*48+16,menu)
     rows = children(e,children(e,menu)[2])
     assert any(e.u32(o)==A["label_class"] and
-               e.cstr(e.call(A["label_get_text"],o))=="VOX RELAY  v0.17.0" for o in rows)
+               e.cstr(e.call(A["label_get_text"],o))=="VOX RELAY  v0.18.0" for o in rows)
     expected = dict(APPS)
     expected.update({144:"ALARM",8:"HEALTH",78:"CALENDAR",54:"SETTINGS",43:"WORLD CLOCK",
                      71:"CAMERA",140:"CALCULATOR"})

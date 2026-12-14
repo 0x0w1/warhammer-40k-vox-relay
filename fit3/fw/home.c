@@ -170,7 +170,7 @@ static lv_obj_t *home_build(int pending) {
         lv_obj_add_event_cb(h->vox->date, on_rites_shortcut, EV_LONG_PRESSED, h);
         lv_obj_add_event_cb(h->vox->logtitle, on_rites_shortcut, EV_LONG_PRESSED, h);
     }
-    else mk_text(scr, 14, 150, 228, FT_LOG, C_FG[0], ALIGN_CENTER, "COGITATOR FAULT\nSWIPE UP: RITES");
+    else mk_text(scr, 14, 150, 228, FT_LOG, C_FG[0], ALIGN_CENTER, "COGITATOR FAULT\nSWIPE LEFT: RITES");
     if (pending) { h->pending = 1; h->healthy_t = lv_timer_create(on_healthy, HEALTHY_MS, h); }
     lv_obj_add_event_cb(scr, on_home_screen, 0, h);
     return scr;
@@ -301,6 +301,7 @@ static void on_face_cfg(lv_event_t *e) {
 static void on_cfg(lv_event_t *e) {
     Menu *m = (Menu *)lv_event_get_user_data(e); lv_obj_t *t = lv_event_get_target(e);
     if (lv_event_get_code(e) != EV_CLICKED) return;
+    cfg_load(&m->cfg);                                           /* home may have cleared the boot counter since RITES opened */
     if (t == m->b_face) { m->cfg.home_stock ^= 1; if (m->cfg.home_stock) m->cfg.menu_stock = 0; m->cfg.safe = 0; m->cfg.fails = 0; }
     else if (t == m->b_menu) { if (m->cfg.home_stock) { motor_once(4, 1); lv_label_set_text(m->note, "FACE: STOCK NEEDS RITES"); return; } m->cfg.menu_stock ^= 1; }
     else return;
@@ -348,7 +349,7 @@ static lv_obj_t *menu_build(const Cfg *cfg) {
     m->b_popup = mn_key(m, y, &m->l_popup, on_face_cfg); y += MN_ROW_H + MN_GAP;
     m->b_face = mn_key(m, y, &m->l_face, on_cfg); y += MN_ROW_H + MN_GAP;
     m->b_menu = mn_key(m, y, &m->l_menu, on_cfg); y += MN_ROW_H + MN_GAP;
-    m->note = mk_text(l, 12, y, SCREEN_W - 24, FT_LOG, WHITE_INK, ALIGN_LEFT, cfg->safe ? "SAFE MODE TRIPPED" : "VOX RELAY  v0.17.0");
+    m->note = mk_text(l, 12, y, SCREEN_W - 24, FT_LOG, WHITE_INK, ALIGN_LEFT, cfg->safe ? "SAFE MODE TRIPPED" : "VOX RELAY  v0.18.0");
     mk_box(l, 0, y + 40, 1, 1, 0, C_BLACK);                     /* room under the last line */
     menu_colors(m); menu_labels(m);
     lv_obj_add_event_cb(scr, on_menu_screen, 0, m);

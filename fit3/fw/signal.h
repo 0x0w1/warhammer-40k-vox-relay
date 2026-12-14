@@ -3,6 +3,9 @@
  * accessibility. Keep native child indices intact. */
 enum { PANEL, CHARGE, WARNING, LINK, EDIT, ALERT, VITAL, WALK, SPORT, PREF, CALL, VOX, POWER, PIN, PULSE, STRESS, DETAIL, NOTICE, TIMER_ALERT, END_RING, ALARM_RING, INCOMING };
 typedef struct { void *ctx; u32 rect[19]; i32 x,y; } Rail;
+/* Hangul in stock text (names, messages, Korean times) uses the VOX glyph
+ * file. The JetBrains Mono tables and AZA3's watch-face fonts are ASCII only. */
+typedef struct { HgReader hg; PixFont pf; } Hangul;
 /* The stock charge view owns its animation and timers. Use a passive layer
  * with its own lifetime. Never intercept input or write a native model. */
 typedef struct {
@@ -13,13 +16,31 @@ typedef struct {
     char time[6],text[6];
     u8 twelve,index;
     u16 accent;
+    Hangul *ko;
 } StatusView;
 static void status_delete(lv_event_t *e) {
     StatusView *s=lv_event_get_user_data(e);
     if(s->timer) lv_timer_del(s->timer);
     font_drop(s->fonts,4);
+    if(s->ko) { hg_close(&s->ko->hg); app_free(s->ko); }
     app_free(s);
 }
+/* Give f a Hangul fallback of q/4 x 12 dots when t has non-ASCII text. One
+ * scale per window: the first call opens the file. */
+static void hangul(StatusView *s,SmoothFont *f,u32 q,const char *t) {
+    while(*t && (u8)*t<128) t++;
+    if(!*t) return;
+    if(!s->ko) {
+        Hangul *k=app_malloc(sizeof *k);
+        if(!k) return;
+        hg_open(&k->hg);
+        pf_init(&k->pf,&k->hg.log,q,1,0);
+        k->pf.hg=&k->hg;
+        s->ko=k;
+    }
+    if(s->ko->hg.ok) f->f.fallback=&s->ko->pf.f;
+}
+static void one_line(char *,const char *,int,int);
 static lv_obj_t *status_text(lv_obj_t *parent,SmoothFont *f,int y,u16 color,const char *msg) {
     lv_obj_t *o=mk_text(parent,8,y-f->f.line_height/2,240,&f->f,color,ALIGN_CENTER,msg);
     passive(o);
@@ -410,9 +431,10 @@ static void signal_items(lv_obj_t *p, int depth, int *left, u16 ink) {
 /* Single text notices only. Leave grouped conversations, actions and other
  * record types to AZA3. The full-size clickable parent owns the OPEN event. */
 static void inbox_text(lv_obj_t *p,SmoothFont *f,int x,int y,int w,int h,u16 c,const char *msg) {
-    const char *q=msg;
-    while(*q && (u8)*q<128) ++q;
-    lv_obj_t *o=mk_text(p,x,y,w,*q?ROBOTO_MEDIUM(10):&f->f,c,ALIGN_LEFT,msg);
+    char line[80];
+    /* Names stay on one line instead of showing half of a second one. */
+    if(h<=30) { one_line(line,msg,w,12); msg=line; }
+    lv_obj_t *o=mk_text(p,x,y,w,&f->f,c,ALIGN_LEFT,msg);
     lv_obj_set_size(o,w,h);
     passive(o);
 }
@@ -447,8 +469,9 @@ static void inbox_page(lv_obj_t *root,int popup,u16 ink,int twelve) {
     passive(p);
     lv_obj_add_event_cb(p,status_delete,EV_DELETE,s);
     status_text(p,f,31,ink,"NOTIFICATION");
-    char *app=(char *)rec+NOTICE_APP_NAME;
-    char initial[]={ (u8)*app<128?*app:'!',0 };
+    char *app=(char *)rec+NOTICE_APP_NAME, initial[8];
+    for(int i=0;i<3;i++) hangul(s,f+(i>0),5,(char *)rec+(i?i>1?NOTICE_TEXT:NOTICE_TITLE:NOTICE_APP_NAME));
+    one_line(initial,app,16,16);
     lv_obj_t *tile=mk_box(p,16,85,43,43,10,0xfeac);
     passive(tile);
     passive(mk_text(tile,0,9,43,&f[1].f,PAPER,ALIGN_CENTER,initial));
@@ -645,6 +668,7 @@ static void sleep_page(lv_obj_t *root,u16 ink) {
         for(int j=0;j<5;j++) t[j]=range[j];
         put(put(t+5," - "),range+6); range=t;
     }
+    hangul(s,f+3,4,range);
     status_text(p,f+3,214,MUTED,range);
     u16 colors[]={WHITE_INK,0x66d8,ink,0x6318};
     for(int i=0;i<22;i++) {
@@ -688,12 +712,13 @@ static void ring_page(lv_obj_t *root,u16 ink,int kind) {
     int art=call?ART_CALLMAJOR:alarm?ART_BELLMAJOR:ART_ENDMAJOR;
     status_mask(p,f+1,art,x,y,ink);
     status_mask(p,f+1,art+1,x,y,shade(ink,100));
+    /* Caller names and AZA3's Korean 12-hour times ("오전 6:30"). */
+    hangul(s,f+2,8,time);
     if(call) {
+        char name[80];
         status_mask(p,f+1,ART_HANDSET,108,127,WHITE_INK);
-        for(const char *c=time;*c;c++) if((u8)*c>=128) {
-            f[2].f.fallback=ROBOTO_MEDIUM(8); break;
-        }
-        lv_obj_set_size(status_text(p,f+2,254,WHITE_INK,time),240,30);
+        one_line(name,time,240,15);
+        lv_obj_set_size(status_text(p,f+2,254,WHITE_INK,name),240,30);
         status_text(p,f,284,MUTED,"Mobile");
         for(int i=0;i<2;i++) {
             lv_obj_t *key=mk_box(p,i?166:30,316,61,61,31,i?0x6618:0xfbae);

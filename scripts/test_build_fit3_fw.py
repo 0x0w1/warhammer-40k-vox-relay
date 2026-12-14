@@ -267,6 +267,14 @@ class Fonts(unittest.TestCase):
         from gen_fit3_dashboard_font import ROOT, generate
         self.assertEqual((ROOT / "fit3/fw/dashboard-font.h").read_text(), generate())
 
+    def test_duration_fonts_have_their_separators(self):
+        # duration() writes HH:MM:SS from one hour on; the timer and stopwatch switch to FRACTION then (v0.17.0 drew boxes for ':').
+        from gen_fit3_dashboard_font import faces
+        chars = {name: text for name, _, text in faces()}
+        for name in ("TIMER", "WATCH", "FRACTION", "LAPNUM", "LAPTIME", "LAPSPLIT", "TINY", "LARGE", "HOUR", "QUICKTIME", "ALARMTIME"):
+            self.assertIn(":", chars[name], name)
+        self.assertIn(".", chars["FRACTION"])
+
     def test_header_is_current(self):
         text, _, _, blob = self.gf.generate()
         self.assertEqual(open(self.gf.OUT, encoding="utf-8").read(), text, "run scripts/gen_fit3_fonts.py")

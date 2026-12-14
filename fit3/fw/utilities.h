@@ -38,8 +38,7 @@ static void health_page(AppSkin *a) {
     app_left(a,42,66,FONT_INFO,a->ink,"STEPS");
     put(putn(b,steps/100,1),"%");
     app_right(a,66,FONT_TITLE,a->ink,b);
-    if(steps>=1000) putn(put(putn(b,steps/1000,1),","),steps%1000,3);
-    else putn(b,steps,1);
+    step_text(b,steps);
     app_left(a,11,103,steps>9999?FONT_LARGE:FONT_TOTAL,WHITE_INK,b);
     app_right(a,111,FONT_INFO,MUTED,"/ 10,000");
     box(a,13,136,230,6,a->dim);
@@ -126,15 +125,10 @@ static void calc_update(AppSkin *a){
     u8 *p=MODEL(0x20114d70);
     if(!p || NODE(p,0)!=a->root || widget_class(NODE(p,8))!=LABEL_CLASS) return;
     const char *s=F(0x2c28df00,const char *,(lv_obj_t *))(NODE(p,8));
+    /* AZA3 already groups thousands ("1,234"); show its text as it is. */
     char b[80];one_line(b,s && *s?s:"0",700,10);
-    int n=0,number=1;
-    for(;b[n];n++) if(b[n]<'0'||b[n]>'9') number=0;
-    if(number && n>3 && n<=8){
-        for(int j=n-3;j>0;j-=3){
-            for(int k=n;k>=j;k--) b[k+1]=b[k];
-            b[j]=',';n++;
-        }
-    }
+    int n=0;
+    while(b[n]) n++;
     int small=n>10;
     for(int i=0;i<n;i++) if((b[i]<'0'||b[i]>'9') && b[i]!=',' && b[i]!='.' && b[i]!='-') small=1;
     if(a->level!=(u32)small){
@@ -174,7 +168,6 @@ static void camera_page(AppSkin *a){
 }
 static void alarm_page(AppSkin *a){
     u32 n=F(0x2c156080,u32,(void))();
-    if(!n) mid(a,180,FONT_MENU,MUTED,"NO LOCAL ALARMS");
     if(n>20) n=20;
     lv_obj_t *head=a->header;
     a->header=box(a,0,44,256,282,PAPER);
@@ -197,6 +190,8 @@ static void alarm_page(AppSkin *a){
         if(i+1<n) box(a,13,y+58,231,1,a->dim);
     }
     a->header=head;
+    /* After the opaque list box, which would otherwise cover it. */
+    if(!n) mid(a,180,FONT_MENU,MUTED,"NO LOCAL ALARMS");
     button(a,PRIMARY,12,232,"+  ADD ALARM");
 }
 static u32 month_days(int year,int month){
@@ -215,6 +210,8 @@ static void calendar_page(AppSkin *a){
     for(int m=1;m<mo;m++) days+=month_days(yr,m);
     int offset=(days+3)%7, n=month_days(yr,mo),pitch=n+offset>35?30:36;
     if(!a->selected) a->selected=rt[4];
+    /* Event days found in this month survive rebuilds (a day tap, the hour). */
+    if(a->cal_month!=a->month) { a->cal_month=a->month; a->cal_seen=a->cal_events=0; }
     char b[80];
     char *s=put(b,MONTHS[mo-1]);
     for(char *q=b;q<s;q++) if(*q>='a' && *q<='z') *q-=32;
@@ -231,6 +228,7 @@ static void calendar_page(AppSkin *a){
     for(int j=0;j<n;j++){
         int x=26+34*((offset+j)%7),y=160+pitch*((offset+j)/7),selected=(int)a->selected==j+1;
         if(selected) round_box(a,x-15,y-15,31,31,a->ink);
+        else if(a->cal_events>>j&1) round_box(a,x-2,y+11,5,5,a->ink);
         putn(b,j+1,1);
         label(a,x-16,y,32,FONT_MENU,selected?PAPER:(offset+j)%7>=5?MUTED:WHITE_INK,ALIGN_CENTER,b);
         hit(a,x-16,y-14,33,pitch-1,21+j);
@@ -249,14 +247,17 @@ static void calendar_tick(AppSkin *a) {
     if(a->level>=(u32)n || !a->selected || a->selected>(u32)n) return;
     int j=a->level++,selected=a->selected-1;
     if(j==0) j=selected; else if(j<=selected) j--;
+    if(j!=selected && a->cal_seen>>j&1) return;
     u32 record[122]; fill8(record,0,sizeof record); u8 count=0;
     u32 epoch=(a->progress+j)*86400u+43200;
     int ok=F(0x2c0c4550,int,(void*,u32,u32,u8*,u32))(record,1,0,&count,epoch);
+    a->cal_seen|=1u<<j;
+    if(ok && count) a->cal_events|=1u<<j;
     if(j==selected){
         char b[80];b[0]=0; i32 tm[12]; fill8(tm,0,sizeof tm);
         if(ok && count){
             F(0x2c0cbbbc,void,(u32,i32*))(record[118],tm);
-            put2(put(put2(b,tm[3]),":"),tm[2]);
+            put2(put(put2(b,a->clock12?(tm[3]+11)%12+1:tm[3]),":"),tm[2]);
         }
         lv_label_set_text(a->value[0],b);
         ((char*)record)[119]=0;
@@ -297,22 +298,24 @@ static void utility_tap(AppSkin *a,u32 key){
         int index=map[key-20];
         if(!is_widget(r,index+1,BUTTON_CLASS)) {native_page(a);return;}
         calc_update(a);
+        if(index==15 && a->cache[1][0]){
+            char expr[160];
+            put(put(expr,a->cache[1]),a->cache[0]);
+            one_line(a->cache[1],expr,231,10);
+            lv_label_set_text(a->value[1],a->cache[1]);
+        } else if(index==15 || index==19 || !a->cache[1][0]) lv_label_set_text(a->value[1],"");
+        if(index==15 || index==19) a->cache[1][0]=0;
+        send_tap(app_child(r,index+1),8);
         if(index>=11 && index<=14){
+            /* A chained operator first applies the pending one. Take the
+               running result AZA3 shows after the tap, not the last operand. */
             static const char *const op[]={" + "," - "," × "," ÷ "};
+            calc_update(a);
             one_line(a->cache[1],a->cache[0],165,11);
             int n=0; while(a->cache[1][n]) n++;
             put(a->cache[1]+n,op[index-11]);
             lv_label_set_text(a->value[1],a->cache[1]);
-        } else if(index==15){
-            char expr[160];
-            put(put(expr,a->cache[1]),a->cache[0]);
-            lv_label_set_text(a->value[1],expr);
-            a->cache[1][0]=0;
-        } else if(index==19 || !a->cache[1][0]){
-            a->cache[1][0]=0;
-            lv_label_set_text(a->value[1],"");
         }
-        send_tap(app_child(r,index+1),8);
     } else if(a->app==APP_CAMERA){
         if(*(volatile u8*)0x200fadc4==1 && is_widget(r,0,OBJ_CLASS)){
             lv_obj_t *panel=app_child(r,0);

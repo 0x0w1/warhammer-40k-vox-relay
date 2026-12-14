@@ -239,18 +239,18 @@
 #define FONT_CALLER 37
 #define FONT_REST 38
 #define FONT_CAPTION 39
-#define FONT_INDEX 236600
+#define FONT_INDEX 236658
 static const u32 FONT_RECORD_CRC[] = {
     2639534583u,
     1446623333u,
-    3888992732u,
-    2040818139u,
-    1439481716u,
-    1993751312u,
-    1639852211u,
-    281804245u,
-    2865914615u,
-    3180092973u,
+    3333964947u,
+    194049339u,
+    1173252234u,
+    2036187119u,
+    423103609u,
+    748314381u,
+    3940482195u,
+    839223524u,
 };
 static const u8 tick_xy[61][2] = {
     {72,248},
