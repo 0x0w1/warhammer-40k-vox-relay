@@ -411,6 +411,20 @@ def main(argv):
     click(menu_key("HIDE APP POPUPS: OFF")); lcd(0)
     e.call(target, *popup)
     check(requests == [popup], "re-enabling hiding blocks the next request")
+    # Another window is current (settings, an app): both delivery paths call
+    # AZA3's popup over it instead. Hiding covers that popup as well.
+    banners = []
+    e.hook(0x2c1d0518, lambda em: banners.append(em.arg(0)) or 0)
+    for site in (0x2c14bd0e, 0x2c21f144):
+        insn = e.u32(site)
+        kind, banner = branch_target(insn & 0xffff, insn >> 16, site)
+        assert kind == "bl" and banner != 0x2c1d0518
+        e.call(banner, 777)
+    check(not banners, "hiding also blocks the stock popup over other windows")
+    click(menu_key("HIDE APP POPUPS: ON")); lcd(0)
+    e.call(banner, 777)
+    check(banners == [777], "with hiding off the popup over other windows is forwarded")
+    click(menu_key("HIDE APP POPUPS: OFF")); lcd(0)
     for args in ((5, 0x91, 123, 0, 16, 16, 1), (5, 0x19, 456, 0, 16, 16, 1)):
         e.call(target, *args)
         check(requests[-1:] == [args], "other alert is forwarded with all seven arguments")

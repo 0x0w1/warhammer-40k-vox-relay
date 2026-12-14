@@ -433,6 +433,12 @@ def build(stock, out, tk, windows, bluetooth_patches, allow_ext, analyze, langua
             if orig[offset:offset + 4] != encode_bl(site, 0x2c225198):
                 sys.exit("unexpected stock popup request at %#x" % site)
             raw[offset:offset + 4] = encode_bl(site, syms["message_popup"])
+        # The same two paths on any other window (an app, settings): AZA3's popup over that window.
+        for site in (0x2c14bd0e, 0x2c21f144):
+            offset = bp.at(site)
+            if orig[offset:offset + 4] != encode_bl(site, 0x2c1d0518):
+                sys.exit("unexpected stock message popup at %#x" % site)
+            raw[offset:offset + 4] = encode_bl(site, syms["message_banner"])
     if 0x07 in windows:
         # Replace only the create slots. All stock event and teardown slots stay intact.
         with open(os.path.join(os.path.dirname(SRC), "signal.def")) as entries:

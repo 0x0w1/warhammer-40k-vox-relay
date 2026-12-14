@@ -116,6 +116,15 @@ u32 message_popup(u32 op, u32 id, u32 arg, u32 anim, u32 enter, u32 leave, u32 d
     }
     return F(0x2c225198, u32, (u32,u32,u32,u32,u32,u32,u32))(op,id,arg,anim,enter,leave,defer);
 }
+/* On any other window both paths show the message as AZA3's own popup over
+ * that window instead (0x2c1d0518, the group ID in r0). HIDE APP POPUPS covers
+ * it too: home's scan logs the message in VOX when the face is shown again. */
+__attribute__((section(".text.hook.message_banner")))
+u32 message_banner(u32 group) {
+    Home *h = home_get();
+    if (!is_stock(BOOT_HOME_STOCK) && h && h->vox && !h->vox->show_popup) return 0;
+    return F(0x2c1d0518, u32, (u32))(group);
+}
 /* the boot counted in CFG_PATH survived: clear it */
 static void home_healthy(Home *h) {
     if (!h->pending) return;
@@ -349,7 +358,7 @@ static lv_obj_t *menu_build(const Cfg *cfg) {
     m->b_popup = mn_key(m, y, &m->l_popup, on_face_cfg); y += MN_ROW_H + MN_GAP;
     m->b_face = mn_key(m, y, &m->l_face, on_cfg); y += MN_ROW_H + MN_GAP;
     m->b_menu = mn_key(m, y, &m->l_menu, on_cfg); y += MN_ROW_H + MN_GAP;
-    m->note = mk_text(l, 12, y, SCREEN_W - 24, FT_LOG, WHITE_INK, ALIGN_LEFT, cfg->safe ? "SAFE MODE TRIPPED" : "VOX RELAY  v0.18.2");
+    m->note = mk_text(l, 12, y, SCREEN_W - 24, FT_LOG, WHITE_INK, ALIGN_LEFT, cfg->safe ? "SAFE MODE TRIPPED" : "VOX RELAY  v0.18.3");
     mk_box(l, 0, y + 40, 1, 1, 0, C_BLACK);                     /* room under the last line */
     menu_colors(m); menu_labels(m);
     lv_obj_add_event_cb(scr, on_menu_screen, 0, m);
