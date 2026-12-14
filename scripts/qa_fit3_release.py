@@ -3,7 +3,8 @@
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
-from hashlib import sha256
+import sys
+import time
 import json
 import os
 from pathlib import Path
@@ -13,18 +14,18 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+from fit3_evidence import digest, references, evidence  # noqa: E402
+
 TK = Path(os.environ.get("FIT3_TOOLKIT") or "~/src/fit3-toolkit").expanduser().resolve()
 EMU = TK / "local/venv/bin/python"
 STOCK_SHA = "25e692badec82afe111c517c19c5dbdb1d28c8558c2b027143c43f5c8d05998a"
 
 
-def digest(path):
-    return sha256(path.read_bytes()).hexdigest()
-
-
 def check(stock, pkg):
     if digest(stock) != STOCK_SHA:
         raise SystemExit("Missing or unexpected AZA3 stock package")
+    contract = references(ROOT)
     fingerprint = digest(pkg)
     parent = ROOT / "build/fit3/qa"
     parent.mkdir(parents=True, exist_ok=True)
@@ -44,16 +45,24 @@ def check(stock, pkg):
     ):
         env.pop(key, None)
     results = {}
+    durations = {}
 
     def run(name, args, **params):
+        start = time.monotonic()
         with (q / "logs" / (name + ".txt")).open("w") as log:
-            code = subprocess.run(
-                args,
-                cwd=ROOT,
-                env=dict(env, **params),
-                stdout=log,
-                stderr=subprocess.STDOUT,
-            ).returncode
+            try:
+                code = subprocess.run(
+                    args,
+                    cwd=ROOT,
+                    env=dict(env, **params),
+                    stdout=log,
+                    stderr=subprocess.STDOUT,
+                    timeout=1800,
+                ).returncode
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                print(exc, file=log)
+                code = 124
+        durations[name] = round(time.monotonic() - start, 2)
         print(name, code, flush=True)
         return name, code
 
@@ -150,14 +159,35 @@ def check(stock, pkg):
         any("REVIEW:" in path.read_text() for path in (q / "logs").glob("system*.txt"))
     )
     results["package_changed"] = int(digest(pkg) != fingerprint)
+    coverage = {}
+    try:
+        if references(ROOT) != contract or digest(stock) != STOCK_SHA:
+            raise ValueError("QA inputs changed")
+        coverage = evidence(q, ids, fingerprint)
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        (q / "logs/evidence.txt").write_text(str(exc) + "\n")
+        print("Incomplete evidence:", exc, flush=True)
+        results["evidence"] = 1
     failed = [key for key, value in results.items() if value]
     (q / "results.json").write_text(
-        json.dumps(dict(sha256=fingerprint, checks=results, failed=failed), indent=2)
+        json.dumps(
+            dict(
+                sha256=fingerprint,
+                stock_sha256=STOCK_SHA,
+                contract=contract,
+                checks=results,
+                failed=failed,
+                coverage=coverage,
+                seconds=durations,
+            ),
+            indent=2,
+        )
         + "\n"
     )
     if failed:
         raise SystemExit("Release blocked: " + ", ".join(failed) + ". See " + str(q))
     print("Passed", fingerprint)
+    return q
 
 
 if __name__ == "__main__":

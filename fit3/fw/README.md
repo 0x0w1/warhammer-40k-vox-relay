@@ -30,9 +30,11 @@
 
 ### 배포 전 검수
 
+[개발·검수·배포 하네스와 장애 대응표](HARNESS.md)
+
 ```sh
-make fit3-fw STOCK=~/src/fit3-stock/stock-aza3.bin FW_ARGS=--no-bluetooth-patches
-python3 -I scripts/qa_fit3_release.py ~/src/fit3-stock/stock-aza3.bin build/fit3/deathwatch-fw.bin
+make fit3-focus WINS="96 0c"  # 알람과 걷기 빠른 확인
+make fit3-check                # 배포 후보 빌드와 전체 QA
 ```
 
 결과는 매번 `build/fit3/qa/` 아래 새 폴더에 저장됩니다. `results.json`에서 후보 파일의 SHA-256과 실패한 항목을 확인하세요. `review.html`에서는 승인된 시안과 펌웨어 화면, 픽셀 차이를 볼 수 있습니다. `entry-frames.csv`와 `trace/`에는 진입 직후의 화면 변화가 기록됩니다. 시안 원본은 비교 중에 다시 생성하지 않습니다.
@@ -244,8 +246,8 @@ make fit3-fw-emu STOCK=~/fit3/stock-aza3.bin                  # toolkit 에뮬�
 
 ```sh
 gcloud auth login <프로젝트 계정> --enable-gdrive-access      # 한 번만, 직접 로그인
-make fit3-fw-release STOCK=~/fit3/stock-aza3.bin              # 빌드 → 검사 → Drive 업로드
-# 빌드만: REL_ARGS=--build-only   이미 만든 것 올리기: REL_ARGS=--upload-existing
+make fit3-ship TAG="$TAG" REVIEW="$REVIEW"   # 검토한 결과와 태그 빌드 대조 후 Drive 배포
+make fit3-audit TAG="$TAG"                   # GitHub 게시 후 읽기 전용 확인
 ```
 
 `scripts/release_fit3_fw.sh`가 하는 일:

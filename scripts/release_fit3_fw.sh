@@ -20,6 +20,7 @@
 # project account with Drive access (the upload uses the Drive REST API with curl, not any other client):
 #   gcloud auth login <account> --enable-gdrive-access
 set -euo pipefail
+export LC_ALL=C
 account=${DW_GDRIVE_ACCOUNT:-rootsik1221@gmail.com}
 # Package size: fit3-toolkit f3_flash.py takes 10 MiB .. 40 MiB; this project keeps a release at most 12 MB (English and Korean, the CRT animations).
 size_min=$((10 << 20)) size_max=${DW_FW_MAX_BYTES:-12000000}
@@ -133,6 +134,8 @@ if [[ -z "$variant" ]]; then
   [[ "$(json variant < "$metadata")" == release ]] || fail "expected a production package"
   candidate_sha=$(shasum -a 256 "$out/$name.bin" | cut -d' ' -f1)
   [[ "$(json sha256 < "$metadata")" == "$candidate_sha" ]] || fail "candidate digest mismatch"
+  [[ -n "${REVIEW:-}" ]] || fail "set REVIEW to the full fit3-check QA directory after comparing review.html"
+  python3 -I "$here/fit3_harness.py" review --tag "$tag" --package "$out/$name.bin" --review "$REVIEW" || fail "previous review does not match the tagged candidate"
   python3 -I "$here/qa_fit3_release.py" "$stock" "$out/$name.bin" || fail "screen or function QA incomplete. No files uploaded"
   [[ "$(shasum -a 256 "$out/$name.bin" | cut -d' ' -f1)" == "$candidate_sha" ]] || fail "package changed during review"
 fi
@@ -145,7 +148,7 @@ lookup_child() {                                                   # Drive allow
   q="$(q_quote "$parent") in parents and name=$(q_quote "$name") and trashed=false"
   [[ -z "$mime" ]] || q="$q and mimeType=$(q_quote "$mime")"
   result=$(dcurl -G -H "Authorization: Bearer $token" \
-    --data-urlencode "q=$q" --data-urlencode 'fields=nextPageToken,files(id,md5Checksum,webViewLink)' \
+    --data-urlencode "q=$q" --data-urlencode 'fields=nextPageToken,files(id,md5Checksum,sha256Checksum,webViewLink)' \
     'https://www.googleapis.com/drive/v3/files') || return 1
   python3 -I -c 'import json,sys
 v=json.load(sys.stdin); fs=v.get("files")
@@ -175,10 +178,13 @@ ensure_folder() {
 folder=$(ensure_folder "$folder_path")
 upload_file() {
   local file=$1 mime=$2 meta location result existing expected
+  local sha
+  sha=$(shasum -a 256 "$file" | cut -d' ' -f1)
   expected=$(md5 -q "$file" 2>/dev/null || md5sum "$file" | cut -d' ' -f1) || return 1
   existing=$(lookup_child "$folder" "$(basename "$file")" "") || fail "cannot uniquely resolve $file in Drive"
   if [[ -n "$existing" ]]; then
     [[ "$(json md5Checksum <<<"$existing")" == "$expected" ]] || fail "existing Drive file differs: $file"
+    [[ "$(json sha256Checksum <<<"$existing")" == "$sha" ]] || fail "existing SHA-256 mismatch: $file"
     json webViewLink <<<"$existing"
     return
   fi
@@ -187,12 +193,13 @@ upload_file() {
   dcurl -D "$hdr" -X POST \
     -H "Authorization: Bearer $token" -H "Content-Type: application/json; charset=UTF-8" \
     -H "X-Upload-Content-Type: $mime" -d "$meta" \
-    "https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id,webViewLink,md5Checksum,parents" >/dev/null || fail "Drive refused to start an upload for $file"
+    "https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id,webViewLink,md5Checksum,sha256Checksum,parents" >/dev/null || fail "Drive refused to start an upload for $file"
   location=$(awk 'tolower($1)=="location:"{print $2}' "$hdr" | tr -d '\r'); rm -f "$hdr"
   [[ -n "$location" ]] || fail "Drive did not start an upload for $file"
   result=$(dcurl -X PUT -H "Authorization: Bearer $token" -H "Content-Type: $mime" --data-binary @"$file" "$location") || fail "upload of $file failed"
   [[ "$(json parents.0 <<<"$result")" == "$folder" ]] || fail "upload destination mismatch: $file"
   [[ "$(json md5Checksum <<<"$result")" == "$expected" ]] || fail "checksum mismatch after uploading $file"
+  [[ "$(json sha256Checksum <<<"$result")" == "$sha" ]] || fail "Drive SHA-256 mismatch: $file"
   json webViewLink <<<"$result"
 }
 link=$(upload_file "$out/$name.bin" application/octet-stream)

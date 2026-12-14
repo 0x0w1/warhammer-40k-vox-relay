@@ -31,19 +31,26 @@ fit3:       ## 갤럭시 핏3 .f3x 앱 빌드 (FIT3_TOOLKIT 경로 필요)
 fit3-fw-test: ## 핏3 펌웨어 로더 컴파일 + 패처 테스트 (순정 패키지 없이)
 	FIT3_TOOLKIT=$(FIT3_TOOLKIT) python3 -I scripts/test_build_fit3_fw.py
 	python3 -I scripts/test_qa_fit3_release.py
+	python3 -I scripts/test_fit3_harness.py
 
+FW_OUT ?= build/fit3/deathwatch-fw.bin
 fit3-fw:    ## 핏3 펌웨어 패키지: 시계 화면·앱 목록을 Death Watch로 교체. make fit3-fw STOCK=stock-aza3.bin [FW_ARGS="--analyze --languages all"] (기본: 영어·한국어 언어 파일만)
 	@test -n "$(STOCK)" || { echo "STOCK=<순정 R390XXU0AZA3 패키지> 를 지정하세요"; exit 1; }
-	FIT3_TOOLKIT=$(FIT3_TOOLKIT) python3 -I scripts/build_fit3_fw.py $(STOCK) build/fit3/deathwatch-fw.bin $(FW_ARGS)
+	FIT3_TOOLKIT=$(FIT3_TOOLKIT) python3 -I scripts/build_fit3_fw.py "$(STOCK)" "$(FW_OUT)" $(FW_ARGS)
 
 fit3-fw-emu: ## 핏3 펌웨어 모드 시계 화면(헬멧·애니메이션·한글 알림)을 toolkit 에뮬레이터에서 그려 확인. make fit3-fw-emu STOCK=stock-aza3.bin
 	@test -n "$(STOCK)" || { echo "STOCK=<순정 R390XXU0AZA3 패키지> 를 지정하세요"; exit 1; }
-	FIT3_TOOLKIT=$(FIT3_TOOLKIT) $(FIT3_TOOLKIT)/local/venv/bin/python -I scripts/emu_fit3_face.py $(STOCK) $(EMU_ARGS)
+	FIT3_TOOLKIT=$(FIT3_TOOLKIT) $(FIT3_TOOLKIT)/local/venv/bin/python -I scripts/emu_fit3_face.py "$(STOCK)" $(EMU_ARGS)
 
 fit3-fw-release: ## 태그된 커밋의 핏3 펌웨어 패키지를 만들어 Google Drive(DeathWatch/<태그>)에 올림. make fit3-fw-release STOCK=stock-aza3.bin [REL_ARGS=--build-only 또는 "--variant test1"]
 	@test -n "$(STOCK)" || { echo "STOCK=<순정 R390XXU0AZA3 패키지> 를 지정하세요"; exit 1; }
-	FIT3_TOOLKIT=$(FIT3_TOOLKIT) scripts/release_fit3_fw.sh $(STOCK) $(REL_ARGS)
+	FIT3_TOOLKIT=$(FIT3_TOOLKIT) scripts/release_fit3_fw.sh "$(STOCK)" $(REL_ARGS)
 
 fit3-fonts: ## 픽셀 글꼴 표(fit3/fw/fonts.h)를 JetBrains Mono·Fusion Pixel에서 다시 만듦 (글꼴은 고정된 주소·해시로 내려받음)
 	scripts/fetch_fit3_fonts.sh
 	python3 -I scripts/gen_fit3_fonts.py
+
+
+.PHONY: fit3-check fit3-focus fit3-audit fit3-ship
+fit3-focus fit3-check fit3-audit fit3-ship:
+	LC_ALL=C FIT3_TOOLKIT="$(FIT3_TOOLKIT)" python3 -I scripts/fit3_harness.py $(@:fit3-%=%) $(if $(STOCK),--stock "$(STOCK)") $(if $(WINS),--wins "$(WINS)") $(if $(TAG),--tag "$(TAG)") $(if $(REVIEW),--review "$(REVIEW)")

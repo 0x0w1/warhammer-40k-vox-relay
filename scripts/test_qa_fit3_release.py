@@ -30,8 +30,10 @@ class Gates(unittest.TestCase):
         signal.write_bytes((qa.ROOT / "fit3/fw/signal.def").read_bytes())
 
     def run_case(self, error=None, review=False, swap=False):
-        def fake(args, *, cwd, env, stdout, stderr):
+        def fake(args, *, cwd, env, stdout, stderr, timeout):
             name = Path(stdout.name).stem
+            if error == "timeout" and name == "watch":
+                raise subprocess.TimeoutExpired(args, timeout)
             self.assertNotIn("SYNC_BUFFERS", env)
             self.assertNotIn("PYTHONOPTIMIZE", env)
             if name == "system0":
@@ -42,7 +44,12 @@ class Gates(unittest.TestCase):
                 self.pkg.write_bytes(b"v2")
             return subprocess.CompletedProcess(args, int(error == name))
 
-        with patch.object(qa, "ROOT", self.root), patch.object(
+        with patch.object(qa, "references", return_value="pinned"), patch.object(
+            qa,
+            "evidence",
+            return_value={},
+            side_effect=ValueError("missing frames") if error == "evidence" else None,
+        ), patch.object(qa, "ROOT", self.root), patch.object(
             qa, "STOCK_SHA", qa.digest(self.stock)
         ), patch.object(subprocess, "run", side_effect=fake), patch.dict(
             os.environ, {"SYNC_BUFFERS": "1", "THEMES": "0", "PYTHONOPTIMIZE": "1"}
@@ -51,6 +58,7 @@ class Gates(unittest.TestCase):
 
     def test_failed_checks_block(self):
         for failure in (
+            "evidence",
             "watch",
             "apps29",
             "entry0",
@@ -64,6 +72,12 @@ class Gates(unittest.TestCase):
                 SystemExit, "Release blocked.*" + failure
             ):
                 self.run_case(error=failure)
+
+    def test_timeout_records_failure(self):
+        with self.assertRaisesRegex(SystemExit, "watch"):
+            self.run_case(error="timeout")
+        file = next(self.root.glob("build/fit3/qa/*/results.json"))
+        self.assertEqual(json.loads(file.read_text())["checks"]["watch"], 124)
 
     def test_hidden_message_error_blocks(self):
         with self.assertRaisesRegex(SystemExit, "message_text"):
