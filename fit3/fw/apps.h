@@ -25,6 +25,7 @@ typedef struct {
     u16 ink, dim, dark;
     u8 app, changed, building, clock12, original, root_scroll, timer_skin, history;
     int month, cal_month; u32 selected, cal_seen, cal_events;
+    int *alive;                     /* app_tap's flag while a stock handler runs */
     u32 state, refreshed, progress, level;
     char time[6], cache[8][80];
     PixFont korean; HgReader hg;
@@ -70,6 +71,7 @@ static lv_obj_t *watch_start(lv_obj_t *r) {
     return 0;
 }
 static void utility_tap(AppSkin *,u32);
+static void skin_page(AppSkin *,u8 *);
 static void app_tap(lv_event_t *e) {
     AppSkin *a=lv_event_get_user_data(e);
     u32 key=(u32)USER_DATA(lv_event_get_target(e));
@@ -106,7 +108,8 @@ static void app_tap(lv_event_t *e) {
         target=NODE(p,key==10?112:key==PRIMARY?136:132);
         event=EV_CLICKED; break;
     case APP_STOPWATCH:
-        if (key==10) { target=watch_start(a->root); break; }
+        /* No stock start yet (it is being rebuilt): use the original page. */
+        if (key==10) { target=watch_start(a->root); if (!target) native_page(a); break; }
         if (STOP_DATA[8]==1) target=NODE(p,key==PRIMARY?20:16);
         if (STOP_DATA[8]==2) target=NODE(p,key==PRIMARY?28:24);
         break;
@@ -117,8 +120,17 @@ static void app_tap(lv_event_t *e) {
         native_page(a);
         break;
     }
-    /* A stock handler may synchronously delete the whole widget tree. */
-    if (target) send_tap(target,event);
+    /* A stock handler may synchronously delete the whole widget tree, and
+       the window with it. If the window survives and its widgets changed
+       (AZA3 rebuilds the stopwatch on reset), redraw the skin now: waiting
+       for the next LVGL pass showed one frame of the stock page. */
+    if (!target) return;
+    int alive=1;
+    a->alive=&alive;
+    send_tap(target,event);
+    if (!alive) return;
+    a->alive=0;
+    if (a->changed && !a->original && (p=model(a))) skin_page(a,p);
 }
 static void action(AppSkin *a,lv_obj_t *o,u32 key) {
     USER_DATA(o)=(void *)key;
@@ -175,6 +187,7 @@ static void presets(AppSkin *a) {
         if (app_count(list)!=13 || !is_widget(list,0,LABEL_CLASS)) return;
         app_align(list,0,44);
         lv_obj_set_size(list,256,354);
+        lv_obj_scroll_to_y(list,0,0);
         for (u32 i=0;i<app_count(list);i++) {
             lv_obj_t *item=app_child(list,i);
             if (widget_class(item)==LABEL_CLASS) set_text_color(item,a->ink);
@@ -533,6 +546,14 @@ static void skin_page(AppSkin *a,u8 *p) {
     fill8(a->value,0,sizeof a->value);
     a->time[0]=0; a->progress=a->level=~0u;
     if (a->app==APP_WEATHER) set_pad_all(r,0);
+    /* AZA3 roots can scroll (further with the watch's own fonts than in the
+       emulator), and a swipe or AZA3's own scrolling carried the timer skin
+       and its preset grid up. Pin the root until the original view is shown. */
+    if (*(u32 *)((u8 *)r+36)&FL_SCROLLABLE) {
+        a->root_scroll=1;
+        lv_obj_clear_flag(r,FL_SCROLLABLE);
+    }
+    lv_obj_scroll_to_y(r,0,0);
     /* Camera availability, permission prompts and the countdown own their
        own native screen. Only cover the ready shutter controls. */
     if ((a->app==APP_CAMERA && *(volatile u8*)0x200fadc4!=1) ||
@@ -544,20 +565,21 @@ static void skin_page(AppSkin *a,u8 *p) {
             a->timer_skin=1;
         }
         if(a->app==APP_TIMER) timer_editor(a,r);
-        /* Native volume, timer editor and other secondary pages own the full screen. */
-        if(a->root_scroll) lv_obj_add_flag(r,FL_SCROLLABLE);
+        /* Native volume, camera and other secondary pages own the full screen.
+           The timer editor keeps its pinned root: timer_editor placed it. */
+        if(a->root_scroll && a->app!=APP_TIMER) lv_obj_add_flag(r,FL_SCROLLABLE);
         a->header=0; a->clock=0; a->building=0; return;
     }
     int picker=(a->app==APP_TIMER && !is_widget(r,2,ARC_CLASS)) ||
                (a->app==APP_STOPWATCH && STOP_DATA[8]==0);
-    int ready=picker && a->app==APP_STOPWATCH && watch_start(r);
     /* Do not read the 29 KB dial atlas while opening the timer picker. */
-    if ((a->app==APP_TIMER && !picker && !font_load(&a->fonts[FONT_ART],FONT_ART)) ||
-        (a->app==APP_STOPWATCH && picker && !ready)) {
+    if (a->app==APP_TIMER && !picker && !font_load(&a->fonts[FONT_ART],FONT_ART)) {
         a->header=0; a->clock=0; a->building=0; return;
     }
+    /* After a reset AZA3 may rebuild its start control a pass later. Keep the
+       READY skin over it meanwhile instead of showing the stock page. */
     /* AZA3 Settings has 14 px of top padding. Preserve it for native mode. */
-    a->header=mk_box(r,0,a->app==APP_SETTINGS?-14:0,256,picker&&!ready?42:402,0,PAPER);
+    a->header=mk_box(r,0,a->app==APP_SETTINGS?-14:0,256,picker&&a->app==APP_TIMER?42:402,0,PAPER);
     USER_DATA(a->header)=a;
     lv_obj_clear_flag(a->header,FL_SCROLLABLE);
     if(a->app==APP_STOPWATCH && a->history) {
@@ -580,11 +602,6 @@ static void skin_page(AppSkin *a,u8 *p) {
     box(a,12,41,233,1,a->ink);
     if (a->app>=APP_WORLD) {
         lv_obj_add_flag(a->header,FL_CLICKABLE);
-        /* Keep the native root still until the user requests the original view. */
-        if (*(u32 *)((u8 *)r+36)&FL_SCROLLABLE) {
-            a->root_scroll=1;
-            lv_obj_clear_flag(r,FL_SCROLLABLE);
-        }
         utility_page(a);
     } else if (picker) {
         if (a->app==APP_TIMER) presets(a);
@@ -625,6 +642,7 @@ static void app_event(lv_event_t *e) {
     if (lv_event_get_target(e)!=a->root) return;
     u32 code=lv_event_get_code(e);
     if (code==EV_DELETE) {
+        if (a->alive) *a->alive=0;
         lv_timer_del(a->timer);
         hg_close(&a->hg);
         font_drop(a->fonts,FONT_UTILITY+1);

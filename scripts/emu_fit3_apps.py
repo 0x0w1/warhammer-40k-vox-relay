@@ -120,6 +120,9 @@ def exercise(image, lang, out, win, theme, stock=False):
         assert title == APPS[win] and time == (("09:15" if theme % 2 else "21:15") if active else ("12:00" if theme % 2 else "00:00")), (title, time)
 
         assert struct.pack("<H", INK[theme]) * 200 in s.fb[:256*44*2], (win, theme, stage)
+        # The skin pins the stock root: no swipe or AZA3 scroll can carry it up.
+        attr = e.u32(root + 8)
+        assert not e.u32(root + 36) & 0x10 and (not attr or e.read(attr + 16, 8) == bytes(8)), (win, stage)
         if win == 77 and stage in ("first","open","reset"):
             assert {"READY","00:00",".00","START"} <= labels(),labels()
         if win == 29 and stage in ("first","open","reset"):
@@ -222,7 +225,16 @@ def exercise(image, lang, out, win, theme, stock=False):
         if win in (29, 77):
             nodes = children(e, root)
             button = children(e, nodes[1])[7] if win == 29 else nodes[2]
-            if win == 77: tap(10)
+            if win == 77:
+                overlay = children(e,root)[-1]
+                start = next(x for x in children(e,overlay) if e.u32(x+16)==10 and e.u32(x+36)&2)
+                e.call(A["event_send"],start,4,0,max_insns=30000000)
+                # AZA3 rebuilds its widgets in the tap. The skin is redrawn in
+                # the same pass, so no frame shows the stock page.
+                assert "RUNNING" in labels(), labels()
+                e.call(A["update_layout"],root,max_insns=30000000)
+                assert struct.unpack("<4i",e.read(children(e,root)[-1]+20,16)) == (0,0,255,401)
+                s.settle(4)
             for event in ([4, 7] if win == 29 else []):
                 e.call(A["event_send"], button, event, 0, max_insns=30000000)
             s.settle()
@@ -237,6 +249,14 @@ def exercise(image, lang, out, win, theme, stock=False):
                 e.w32(0x20115258,222580)
             s.settle()
         check_header("active")
+        if win == 29 and theme == 0:
+            # A root AZA3 scrolled before a rebuild is scrolled back to the top.
+            e.call(0x2c27be64, root, 2, 0)
+            dummy = e.call(A["obj_create"], root)
+            s.settle(2)
+            e.call(0x2c27b164, dummy)
+            s.settle(2)
+            check_header("active")
         if win==34:
             tap(1)
             assert 0x2c10ea78 in signals,signals
@@ -282,6 +302,17 @@ def exercise(image, lang, out, win, theme, stock=False):
         if win in (29,77):
             tap(1)
             check_header("paused")
+            if win == 77:
+                # A reset whose stock start control arrives a pass later keeps
+                # the READY skin rather than showing the stock page meanwhile.
+                e.write(0x20115258+8, b"\x00")
+                s.settle(2)
+                overlay = children(e, root)[-1]
+                assert struct.unpack("<4i", e.read(overlay + 20, 16)) == (0, 0, 255, 401)
+                assert {"READY", "START"} <= labels(), labels()
+                e.write(0x20115258+8, b"\x02")
+                s.settle(2)
+                check_header("paused")
             tap(1)
             check_header("resumed")
             if win==77:
@@ -343,7 +374,7 @@ def check_routes(image):
     e.w32(0x200fb4e4+7*48+16,menu)
     rows = children(e,children(e,menu)[2])
     assert any(e.u32(o)==A["label_class"] and
-               e.cstr(e.call(A["label_get_text"],o))=="VOX RELAY  v0.18.0" for o in rows)
+               e.cstr(e.call(A["label_get_text"],o))=="VOX RELAY  v0.18.1" for o in rows)
     expected = dict(APPS)
     expected.update({144:"ALARM",8:"HEALTH",78:"CALENDAR",54:"SETTINGS",43:"WORLD CLOCK",
                      71:"CAMERA",140:"CALCULATOR"})
