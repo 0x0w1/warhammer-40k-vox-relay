@@ -185,6 +185,9 @@ static void presets(AppSkin *a) {
     if (is_widget(r,1,OBJ_CLASS)) {
         lv_obj_t *list=app_child(r,1);
         if (app_count(list)!=13 || !is_widget(list,0,LABEL_CLASS)) return;
+        /* app_refresh calls this again: done while the first preset keeps
+           our style y (24; AZA3 sets 30). Coordinates lag behind layout. */
+        if (SIGNAL_PROP(app_child(list,1),8)==24) return;
         app_align(list,0,44);
         lv_obj_set_size(list,256,354);
         lv_obj_scroll_to_y(list,0,0);
@@ -195,16 +198,14 @@ static void presets(AppSkin *a) {
                 app_align(item,8+122*((i-1)%2),24+54*((i-1)/2));
                 lv_obj_set_size(item,114,48);
                 app_button(item,a);
-                app_align(app_child(item,0),0,4);
-                app_align(app_child(item,1),0,24);
                 for (int j=0;j<2;j++) {
                     lv_obj_t *label=app_child(item,j);
+                    app_align(label,0,j?24:4);
                     lv_obj_set_width(label,112);
                     set_text_align(label,ALIGN_CENTER);
+                    set_text_color(label,j?a->ink:WHITE_INK);
                 }
             }
-            if (is_widget(item,0,LABEL_CLASS)) set_text_color(app_child(item,0),WHITE_INK);
-            if (is_widget(item,1,LABEL_CLASS)) set_text_color(app_child(item,1),a->ink);
         }
     }
 }
@@ -633,6 +634,10 @@ static void app_refresh(lv_timer_t *timer) {
         if (a->app==APP_MEDIA) media_values(a,p);
         if (a->app==APP_TIMER && a->value[0]) timer_values(a,p);
     }
+    /* On the first entry AZA3 fills or lays out its preset list after the
+       skin is built, inside the list (no root child event). Reapply the grid
+       on the next pass; presets() is a no-op on other timer pages. */
+    if (a->app==APP_TIMER) presets(a);
     if (a->app==APP_CALENDAR) calendar_tick(a);
     if (a->app==APP_CALC) calc_update(a);
     if (a->app==APP_STOPWATCH && a->value[0]) watch_values(a);

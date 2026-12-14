@@ -167,6 +167,17 @@ def exercise(image, lang, out, win, theme, stock=False):
                 check_header("open")
                 assert first==bytes(s.fb),(win,theme,attempt,"unstable first frame")
                 if win==29 and attempt==0:
+                    # On a first entry AZA3 can fill or lay out its preset list
+                    # after the skin: put the items back where AZA3 places them
+                    # (no root child event follows) and expect the grid back.
+                    items = children(e, children(e, root)[1])[1:]
+                    for index, item in enumerate(items):
+                        e.call(A["set_pos"], item, 8+122*(index%2), 30+68*(index//2))
+                        e.call(A["set_size"], item, 114, 60)
+                    s.tick += 600
+                    s.settle(4)
+                    check_header("open")
+                    first = bytes(s.fb)
                     # The top native control opens the three-wheel editor.
                     # Window 0x1e is the separate preset manager.
                     edit=children(e,root)[0]
@@ -374,7 +385,7 @@ def check_routes(image):
     e.w32(0x200fb4e4+7*48+16,menu)
     rows = children(e,children(e,menu)[2])
     assert any(e.u32(o)==A["label_class"] and
-               e.cstr(e.call(A["label_get_text"],o))=="VOX RELAY  v0.18.1" for o in rows)
+               e.cstr(e.call(A["label_get_text"],o))=="VOX RELAY  v0.18.2" for o in rows)
     expected = dict(APPS)
     expected.update({144:"ALARM",8:"HEALTH",78:"CALENDAR",54:"SETTINGS",43:"WORLD CLOCK",
                      71:"CAMERA",140:"CALCULATOR"})
