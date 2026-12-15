@@ -177,6 +177,25 @@ def exercise(image, lang, out, win, theme, stock=False):
                     s.tick += 600
                     s.settle(4)
                     check_header("open")
+                    # Timers the user added extend the stock list. Every preset
+                    # keeps the grid and the list scrolls past twelve.
+                    plist = children(e, root)[1]
+                    added = []
+                    for text in ("45", "2"):
+                        item = e.call(A["img_create"], plist)
+                        for line in (text, "mins"):
+                            e.call(A["label_set_text"], e.call(A["label_create"], item), e.put_cstr(line))
+                        added.append(item)
+                    s.settle(4)
+                    e.call(A["update_layout"], root, max_insns=30000000)
+                    for index, item in enumerate(added, 12):
+                        x, y, right, bottom = struct.unpack("<4i", e.read(item + 20, 16))
+                        assert (x, right-x+1, bottom-y+1) == (8+122*(index%2), 114, 48), (index, x, y, right, bottom)
+                    assert e.u32(plist + 36) & 0x10, "a long preset list must scroll"
+                    for item in added:
+                        e.call(0x2c27b164, item)
+                    s.settle(4)
+                    check_header("open")
                     first = bytes(s.fb)
                     # The top native control opens the three-wheel editor.
                     # Window 0x1e is the separate preset manager.
@@ -385,7 +404,7 @@ def check_routes(image):
     e.w32(0x200fb4e4+7*48+16,menu)
     rows = children(e,children(e,menu)[2])
     assert any(e.u32(o)==A["label_class"] and
-               e.cstr(e.call(A["label_get_text"],o))=="VOX RELAY  v0.18.3" for o in rows)
+               e.cstr(e.call(A["label_get_text"],o))=="VOX RELAY  v0.18.4" for o in rows)
     expected = dict(APPS)
     expected.update({144:"ALARM",8:"HEALTH",78:"CALENDAR",54:"SETTINGS",43:"WORLD CLOCK",
                      71:"CAMERA",140:"CALCULATOR"})

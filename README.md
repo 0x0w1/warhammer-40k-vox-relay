@@ -8,9 +8,9 @@ This is an unofficial fan project for personal sideloading. Warhammer 40,000 and
 
 ## Galaxy Fit3 watch faces
 
-Firmware v0.18.3 targets the Galaxy Fit3 `SM-R390` running Samsung firmware `R390XXU0AZA3`. [Firmware download and release notes](https://github.com/0x0w1/warhammer-40k-vox-relay/releases/tag/v0.18.3) / [Installation guide in Korean](fit3/fw/README.md#빌드와-설치)
+Firmware v0.18.4 targets the Galaxy Fit3 `SM-R390` running Samsung firmware `R390XXU0AZA3`. [Firmware download and release notes](https://github.com/0x0w1/warhammer-40k-vox-relay/releases/tag/v0.18.4) / [Installation guide in Korean](fit3/fw/README.md#빌드와-설치)
 
-v0.18.3 keeps `HIDE APP POPUPS: ON` from showing the stock popup over settings and apps ([details in Korean](fit3/fw/README.md#v0183-변경-사항)). v0.18.2 fixed the timer preset grid on the first entry. v0.18.1 pinned app screens against scrolling and removed the stock-screen flash after a stopwatch reset. [v0.18.0](fit3/fw/README.md#v0180-변경-사항) fixed defects found while testing v0.17.0:
+v0.18.4 lays out the timer preset list with any number of presets, including timers you added, instead of leaving it mixed with the stock screen ([details in Korean](fit3/fw/README.md#v0184-변경-사항)). v0.18.3 kept `HIDE APP POPUPS: ON` from showing the stock popup over settings and apps. v0.18.2 fixed the timer preset grid on the first entry. v0.18.1 pinned app screens against scrolling and removed the stock-screen flash after a stopwatch reset. [v0.18.0](fit3/fw/README.md#v0180-변경-사항) fixed defects found while testing v0.17.0:
 
 - Korean names and messages in the notification popup and incoming-call screen use the VOX Hangul glyphs instead of an ASCII-only stock font.
 - Timer and stopwatch keep their colons past one hour, and an empty alarm list says `NO LOCAL ALARMS`.
@@ -38,7 +38,7 @@ Each helmet turns once every two seconds in 16 frames. The outline and side mark
 - In RITES, `HIDE APP POPUPS: ON` (default) sends phone messages straight to VOX. Choose `OFF` to show the stock app notification popup as well.
 - Incoming messages open full-screen VOX and appear as `App name: message`. Swipe down for older lines or up for newer ones. The terminal shows up to 15 lines and retains the last 32. A short side-button press while the home screen is awake clears the log and returns to the clock.
 
-The firmware was tested in the Fit3 emulator. Physical installation and sensor comparisons are pending for v0.18.3. Its loader is larger than any build installed so far, so check the first boot on a real Fit3.
+The firmware was tested in the Fit3 emulator. Physical installation and sensor comparisons are pending for v0.18.4. Its loader is larger than any build installed so far, so check the first boot on a real Fit3.
 
 ## Supported devices
 
@@ -48,7 +48,7 @@ The firmware was tested in the Fit3 emulator. Physical installation and sensor c
 | Galaxy Fit3 app, SM-R390 on R390XXU0AZA3 | Open the `.f3x` app in the unofficial [fit3-toolkit](https://github.com/yksen/fit3-toolkit) Hub | Full-screen terminal while open, 80 ms vibration pattern, notifications, steps and heart rate. The stock home stays in place. [Fit3 app guide](fit3/README.md) |
 | Galaxy Fit3 firmware, same model and base version | Install the firmware package from Google Drive | Boots into the helmet watch face. RITES replaces the app list and provides helmet, clock and screen settings. The package is about 11.3 MB and keeps English and Korean language resources. Version 0.8.3 was installed successfully on hardware. [Firmware guide](fit3/fw/README.md) |
 
-The v0.18.3 distribution uses Samsung's stock Bluetooth settings. Flashing it again from a PC may require a watch reset.
+The v0.18.4 distribution uses Samsung's stock Bluetooth settings. Flashing it again from a PC may require a watch reset.
 
 ## Repository layout
 

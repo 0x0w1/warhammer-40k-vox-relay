@@ -182,32 +182,33 @@ static void app_button(lv_obj_t *o, AppSkin *a) {
 }
 static void presets(AppSkin *a) {
     lv_obj_t *r=a->root;
-    if (is_widget(r,1,OBJ_CLASS)) {
-        lv_obj_t *list=app_child(r,1);
-        if (app_count(list)!=13 || !is_widget(list,0,LABEL_CLASS)) return;
-        /* app_refresh calls this again: done while the first preset keeps
-           our style y (24; AZA3 sets 30). Coordinates lag behind layout. */
-        if (SIGNAL_PROP(app_child(list,1),8)==24) return;
-        app_align(list,0,44);
-        lv_obj_set_size(list,256,354);
-        lv_obj_scroll_to_y(list,0,0);
-        for (u32 i=0;i<app_count(list);i++) {
-            lv_obj_t *item=app_child(list,i);
-            if (widget_class(item)==LABEL_CLASS) set_text_color(item,a->ink);
-            if (i && widget_class(item)==IMAGE_CLASS && is_widget(item,0,LABEL_CLASS) && is_widget(item,1,LABEL_CLASS)) {
-                app_align(item,8+122*((i-1)%2),24+54*((i-1)/2));
-                lv_obj_set_size(item,114,48);
-                app_button(item,a);
-                for (int j=0;j<2;j++) {
-                    lv_obj_t *label=app_child(item,j);
-                    app_align(label,0,j?24:4);
-                    lv_obj_set_width(label,112);
-                    set_text_align(label,ALIGN_CENTER);
-                    set_text_color(label,j?a->ink:WHITE_INK);
-                }
-            }
+    if (!is_widget(r,1,OBJ_CLASS)) return;
+    lv_obj_t *list=app_child(r,1);
+    u32 n=app_count(list);
+    /* Any number of presets: AZA3 lists the timers the user added, and may
+       fill the list after the skin is built. app_refresh calls this again;
+       done while the last preset keeps our style y (layout lags coords). */
+    if (!is_widget(list,0,LABEL_CLASS) || n<2 ||
+        SIGNAL_PROP(app_child(list,n-1),8)==24+54*((n-2)/2)) return;
+    app_align(list,0,44);
+    lv_obj_set_size(list,256,354);
+    lv_obj_scroll_to_y(list,0,0);
+    set_text_color(app_child(list,0),a->ink);
+    for (u32 i=1;i<n;i++) {
+        lv_obj_t *item=app_child(list,i);
+        app_align(item,8+122*((i-1)%2),24+54*((i-1)/2));
+        lv_obj_set_size(item,114,48);
+        app_button(item,a);
+        for (int j=0;j<2;j++) if (is_widget(item,j,LABEL_CLASS)) {
+            lv_obj_t *label=app_child(item,j);
+            app_align(label,0,j?24:4);
+            lv_obj_set_width(label,112);
+            set_text_align(label,ALIGN_CENTER);
+            set_text_color(label,j?a->ink:WHITE_INK);
         }
     }
+    /* More than twelve presets run past the screen: let the list scroll. */
+    if (n>13) lv_obj_add_flag(list,FL_SCROLLABLE);
 }
 static void skin_find(AppSkin *a,u8 *p) {
     int ringing=p[13]==1;
@@ -560,7 +561,7 @@ static void skin_page(AppSkin *a,u8 *p) {
     if ((a->app==APP_CAMERA && *(volatile u8*)0x200fadc4!=1) ||
         (a->app==APP_MEDIA && p[656]) ||
         (a->app==APP_TIMER && !is_widget(r,2,ARC_CLASS) &&
-         !(is_widget(r,1,OBJ_CLASS) && app_count(app_child(r,1))==13))) {
+         !(is_widget(r,1,OBJ_CLASS) && is_widget(app_child(r,1),0,LABEL_CLASS)))) {
         if(a->app==APP_TIMER && !a->timer_skin) {
             system_theme((u32)r,EDIT);
             a->timer_skin=1;
