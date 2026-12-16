@@ -14,7 +14,7 @@
 #                    Test packages may be 10 MiB .. 40 MiB.
 #
 # A release package must be 10 MiB (what fit3-toolkit f3_flash.py accepts) .. 12 MB (DW_FW_MAX_BYTES).
-# Drive layout: DeathWatch/<tag> in My Drive (DW_GDRIVE_FOLDER), made on first use, with
+# Drive layout: Warhammer40k VOX RELAY/<tag> in My Drive (DW_GDRIVE_FOLDER), made on first use, with
 #   gallaxy-fit-3-vox-relay-<tag>.bin, its .sha256 and gallaxy-fit-3-vox-relay-<tag>.build-info.json.
 # Needs: arm-none-eabi-gcc, the fit3-toolkit checkout (FIT3_TOOLKIT), python3 with Pillow and numpy, and gcloud signed in to the
 # project account with Drive access (the upload uses the Drive REST API with curl, not any other client):
@@ -24,7 +24,7 @@ export LC_ALL=C
 account=${DW_GDRIVE_ACCOUNT:-rootsik1221@gmail.com}
 # Package size: fit3-toolkit f3_flash.py takes 10 MiB .. 40 MiB; this project keeps a release at most 12 MB (English and Korean, the CRT animations).
 size_min=$((10 << 20)) size_max=${DW_FW_MAX_BYTES:-12000000}
-folder_root=${DW_GDRIVE_FOLDER:-DeathWatch}
+folder_root=${DW_GDRIVE_FOLDER:-"Warhammer40k VOX RELAY"}
 stock="" upload=1 existing=0 allow_dirty=0 variant=""
 args=()
 while (($#)); do if [[ "$1" == --variant ]]; then args+=("--variant=${2:-}"); shift 2; else args+=("$1"); shift; fi; done

@@ -344,7 +344,7 @@ make fit3-audit TAG="$TAG"                   # GitHub 게시 후 읽기 전용 �
 2. gcloud 토큰으로 Drive REST API를 curl로 직접 부르고, 토큰의 계정이 `DW_GDRIVE_ACCOUNT`와 같은지 먼저 확인합니다. 다른 Drive 클라이언트는 쓰지 않습니다. gcloud의 OAuth 앱은 분당 요청 한도를 여럿이 나눠 써서 가끔 403(한도 초과)이 오므로, 그때는 점점 길게 쉬었다가 다시 시도합니다.
 3. 글꼴 표 확인, 단위 테스트, 패키지 빌드(`validate_fwd.py` 포함)를 하고 `build/fit3/release/`에 `gallaxy-fit-3-vox-relay-<태그>.bin`, `.sha256`, `.build-info.json`을 만듭니다.
 4. 정식 배포에서는 `scripts/qa_fit3_release.py`로 업로드할 파일을 검사합니다. 기존 파일을 재배포할 때도 버전과 커밋, SHA-256을 대조하고 검사를 다시 실행합니다. 검사 불일치와 누락이 있으면 업로드를 중단합니다.
-5. 내 드라이브의 `DeathWatch/<태그>` 폴더(`DW_GDRIVE_FOLDER`, 없으면 만듦)에 세 파일을 올리고, Drive가 돌려준 MD5와 올린 폴더가 맞는지 확인합니다. 같은 이름이 이미 있으면 내용이 같을 때만 그대로 둡니다. Drive 링크는 GitHub(릴리즈 노트, 문서)에 올리지 않습니다. v0.18.4까지의 파일 이름은 `deathwatch-fw-<태그>`였습니다.
+5. 내 드라이브의 `Warhammer40k VOX RELAY/<태그>` 폴더(`DW_GDRIVE_FOLDER`, 없으면 만듦)에 세 파일을 올리고, Drive가 돌려준 MD5와 올린 폴더가 맞는지 확인합니다. 같은 이름이 이미 있으면 내용이 같을 때만 그대로 둡니다. Drive 링크는 GitHub(릴리즈 노트, 문서)에 올리지 않습니다. v0.18.4까지의 파일 이름은 `deathwatch-fw-<태그>`였습니다.
 
 플래싱은 toolkit 절차(`docs/howto.md` 2절)를 그대로 따릅니다. 처음 플래싱하는 워치는 초기화해야 합니다.
 
