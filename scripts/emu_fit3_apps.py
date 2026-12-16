@@ -458,8 +458,14 @@ def check_routes(image):
     menu = e.call(0x2c210898,0,0,0,0,max_insns=30000000)
     e.w32(0x200fb4e4+7*48+16,menu)
     rows = children(e,children(e,menu)[2])
-    assert any(e.u32(o)==A["label_class"] and
-               e.cstr(e.call(A["label_get_text"],o))=="VOX RELAY  v0.18.5" for o in rows)
+    def text(o):
+        return e.cstr(e.call(A["label_get_text"],o))
+    version, note = rows[-2:]
+    assert all(e.u32(o)==A["label_class"] for o in (version, note))
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from fit3_harness import version as firmware_version
+    expected_version = "VOX RELAY FW  " + firmware_version()
+    assert text(version) == expected_version and not text(note)
     expected = dict(APPS)
     expected.update({144:"ALARM",8:"HEALTH",78:"CALENDAR",54:"SETTINGS",43:"WORLD CLOCK",
                      71:"CAMERA",140:"CALCULATOR"})
@@ -471,6 +477,13 @@ def check_routes(image):
         for _ in range(2):
             e.call(A["event_send"],row,7,0)
         assert len(sent)==index+1 and sent[-1]==(2,win), (title,sent)
+    toggle = rows[-3]
+    assert text(children(e,toggle)[-1]) == "MENU: RITES"
+    e.call(A["event_send"],toggle,7,0)
+    e.call(A["update_layout"],menu,max_insns=30000000)
+    assert text(note) == "RESTART TO APPLY" and text(version) == expected_version
+    assert e.u32(version+32) < e.u32(note+24)
+    print("PASS firmware version stays above restart notice")
     e.call(0x2c27b164,menu)
     print("PASS 12 RITES routes with duplicate taps suppressed")
 

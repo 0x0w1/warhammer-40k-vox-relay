@@ -279,7 +279,6 @@ static void menu_colors(Menu *m) {
     set_text_color(m->title, ink);
     set_bg_color(m->rule, ink);
     set_text_color(m->section, ink);
-    set_text_color(m->note, WHITE_INK);
     for (u32 i = 0; i < m->nkeys; i++) {
         set_bg_color(m->key[i].box, shade(ink, 28));
         set_border_color(m->key[i].box, shade(ink, 82));
@@ -358,8 +357,8 @@ static lv_obj_t *menu_build(const Cfg *cfg) {
     m->b_popup = mn_key(m, y, &m->l_popup, on_face_cfg); y += MN_ROW_H + MN_GAP;
     m->b_face = mn_key(m, y, &m->l_face, on_cfg); y += MN_ROW_H + MN_GAP;
     m->b_menu = mn_key(m, y, &m->l_menu, on_cfg); y += MN_ROW_H + MN_GAP;
-    m->note = mk_text(l, 12, y, SCREEN_W - 24, FT_LOG, WHITE_INK, ALIGN_LEFT, cfg->safe ? "SAFE MODE TRIPPED" : "VOX RELAY  v0.18.5");
-    mk_box(l, 0, y + 40, 1, 1, 0, C_BLACK);                     /* room under the last line */
+    mk_text(l, 12, y + 6, SCREEN_W - 24, FT_LOG, WHITE_INK, ALIGN_CENTER, "VOX RELAY FW  v0.18.6");
+    m->note = mk_text(l, 12, y + 30, SCREEN_W - 24, FT_LOG, WHITE_INK, ALIGN_CENTER, cfg->safe ? "SAFE MODE TRIPPED" : "");
     menu_colors(m); menu_labels(m);
     lv_obj_add_event_cb(scr, on_menu_screen, 0, m);
     return scr;

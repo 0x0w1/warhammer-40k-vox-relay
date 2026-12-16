@@ -30,3 +30,6 @@ output-metadata.json
 *.log
 .DS_Store
 __pycache__/
+
+# 에이전트 대화 첨부 파일 (개인 사진, 외부 이미지)
+.codex-attachments/

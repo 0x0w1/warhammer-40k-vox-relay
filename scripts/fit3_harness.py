@@ -31,7 +31,7 @@ def output(*args, cwd=ROOT):
 
 def version(root=ROOT):
     tags = re.findall(
-        r"VOX RELAY  (" + TAG + r')"', (root / "fit3/fw/home.c").read_text()
+        r"VOX RELAY FW  (" + TAG + r')"', (root / "fit3/fw/home.c").read_text()
     )
     require(len(tags) == 1, "expected exactly one RITES version")
     return tags[0]
