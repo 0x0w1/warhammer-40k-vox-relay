@@ -17,7 +17,8 @@ from review_fit3_utilities import foreground, layout_score
 
 MEDIA = Path(__file__).resolve().parents[1] / "fit3/fw/media"
 NOTES = {
-    "Quick panel": "바로가기 6개, 밝기와 연결 표시 갱신, 제목을 통한 순정 패널 복귀를 검사합니다.",
+    "Health": "걸음 수와 거리는 순정 걸음 기록을 열고 심박수와 스트레스는 각 측정 화면을 엽니다. 센서 측정 완료는 실기기에서 확인해야 합니다.",
+    "Quick panel": "바로가기 6개, 밝기 막대 탭과 10단계 드래그, 연결 표시 갱신, 제목을 통한 순정 패널 복귀를 검사합니다.",
     "Charging": "순정 백분율 문구와 시험 시각을 사용합니다. 빈 눈금 색과 테두리가 다릅니다.",
     "Battery low": "9% 시험 입력입니다. 숫자와 중앙 및 좌우 게이지를 비교했습니다.",
     "Bluetooth": "영어 연결 해제 알림입니다. 한글 모드에서는 순정 안내를 유지합니다.",
@@ -36,11 +37,11 @@ NOTES = {
     "PIN": "순정 숫자 키 10개의 위치와 순서를 확인했습니다. 잠금 해제는 실기기 확인이 필요합니다.",
 }
 HEADER = """<!doctype html><html lang=ko><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
-<title>Vox Relay · v0.17.0 화면 검토</title>
+<title>Vox Relay · 화면 검토</title>
 <style>
 *{box-sizing:border-box}body{margin:0 auto;padding:26px 14px;background:#0b1017;color:#e6effc;font:15px/1.65 -apple-system,sans-serif;max-width:1200px}h1{font-size:26px;margin:4px 0}small,p{color:#afbecf}small{overflow-wrap:anywhere}main{display:grid;gap:18px;grid-template-columns:repeat(auto-fit,minmax(min(548px,100%),1fr))}section{background:#141e29;border-radius:10px;padding:12px}h2{font-size:16px;margin:0 0 7px}b{float:right;font-size:13px;color:#83dad0}.bad b{color:#ffad84}figure{margin:0;display:flex;justify-content:space-between;gap:10px;color:#a7bfd9;font-size:13px}figure div{max-width:49%}img{display:block;width:100%;max-width:256px;height:auto;margin-top:4px}label{display:inline-block;margin-bottom:16px;cursor:pointer}body:has(input:checked) .good{display:none}section p{margin:9px 0 0;min-height:3em;font-size:14px}em{font-style:normal;color:#ffa989}
 details{font-size:14px;color:#b2cce7}summary{cursor:pointer}details img{margin:8px auto}details small{display:block;text-align:center}
-</style><body><small>VOX RELAY &nbsp; / &nbsp; FIT3 &nbsp; / &nbsp; v0.17.0</small><h1>시안과 펌웨어 화면 비교</h1>"""
+</style><body><small>VOX RELAY &nbsp; / &nbsp; FIT3 </small><h1>시안과 펌웨어 화면 비교</h1>"""
 
 
 def encode(im):

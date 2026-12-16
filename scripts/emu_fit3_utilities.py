@@ -9,7 +9,7 @@ from functools import partial
 from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from emu_fit3_apps import Screen, children, A, Lang, Rig, fwd
+from emu_fit3_apps import pointer, Screen, children, A, Lang, Rig, fwd
 
 APPS = {
     43: "WORLD CLOCK",
@@ -262,6 +262,13 @@ def exercise(image, lang, out, win, theme, stock=False):
             )
         if win == 8:
             check_text("8,246", "82%", "72 bpm", "38", "6.18 km")
+            touch = pointer(s)
+            for x, y in [(55, 103), (134, 189), (185, 267), (61, 317), (188, 367)]:
+                touch(x, y)
+                touch(x, y, 0)
+                s.settle(2)
+            assert sent == [0x32, 0x32, 0x14, 0x13, 0x32], sent
+            print("PASS health steps, graph, pulse, stress and distance", flush=True)
             if theme == 0:
                 step(21, 155)
                 assert e.u16(base + 100 + 42) == counts[-1] + 155
@@ -301,7 +308,7 @@ def exercise(image, lang, out, win, theme, stock=False):
                     if struct.unpack("<4i", e.read(o + 20, 16))[2:] == tuple(v + 4 for v in struct.unpack("<4i", e.read(o + 20, 16))[:2])]
             assert len(dots) == 5, len(dots)
         if win == 54:
-            for k in range(20, 31):
+            for k in range(55, 66):
                 tap(k)
             assert sent == list(range(55, 66)), sent
         if win == 144:

@@ -47,6 +47,12 @@ static lv_obj_t *status_text(lv_obj_t *parent,SmoothFont *f,int y,u16 color,cons
     passive(o);
     return o;
 }
+static void panel_level(StatusView *s,u32 n) {
+    s->bright=n;
+    u32 width=(n-30)*147/225;
+    lv_obj_set_width(s->level,width);
+    app_align(s->marker,49+width,20);
+}
 static void status_refresh(lv_timer_t *t) {
     StatusView *s=timer_user_data(t);
     i32 rt[12]; fill8(rt,0,sizeof rt);
@@ -61,10 +67,8 @@ static void status_refresh(lv_timer_t *t) {
         n=n<30?30:n>255?255:n;
         int state=F(0x2c0e6ef4,int,(void))()?1:2;
         if(n!=s->bright || state!=s->connected) {
-            s->bright=n; s->connected=state;
-            u32 width=(n-30)*147/225;
-            lv_obj_set_width(s->level,width);
-            app_align(s->marker,49+width,20);
+            s->connected=state;
+            panel_level(s,n);
             lv_label_set_text(s->link,state==1?"LINKED":"OFFLINE");
             F(0x2c2782a8,void,(lv_obj_t *))(s->panel);
         }
@@ -95,6 +99,30 @@ static void quick_key(lv_obj_t *o,u32 id) {
     lv_obj_add_flag(o,FL_CLICKABLE);
     lv_obj_add_event_cb(o,shortcut,SHORT_TAP,(void *)id);
 }
+/* Use Display's ten brightness levels and native auto-brightness handling
+ * (AZA3 0x2c1bb510). Sync the final level once, as in 0x2c1bb41c. */
+static void panel_slide(lv_event_t *e) {
+    StatusView *s=lv_event_get_user_data(e);
+    u32 code=lv_event_get_code(e);
+    if(code==EV_RELEASED || code==EV_PRESS_LOST) {
+        if(s->dragged) F(0x2c1b2240,void,(u32))(s->dragged);
+        s->dragged=0;
+        return;
+    }
+    if(code!=EV_PRESSED && code!=2) return;
+    i32 xy[2];
+    F(0x2c279310,void,(lv_indev_t *,i32 *))(lv_indev_get_act(),xy);
+    int x=xy[0]-72; /* track runs from screen x=72 to 219 */
+    if(code==EV_PRESSED) s->anchor=x;
+    if(s->anchor < -16) return; /* sun icon is not the minimum */
+    int step=x<=0?0:x>=147?9:(x*9+73)/147;
+    u32 n=30+25*step;
+    if(n==s->bright) return;
+    n=F(0x2c1b21d0,u32,(u32))(n);
+    s->dragged=step+1;
+    panel_level(s,n);
+    F(0x2c2782a8,void,(lv_obj_t *))(s->panel);
+}
 static void quick_page(StatusView *s,lv_obj_t *p,u16 ink) {
     static const u8 ids[]={54,137,56,55,58,144};
     SmoothFont *f=s->fonts;
@@ -109,7 +137,9 @@ static void quick_page(StatusView *s,lv_obj_t *p,u16 ink) {
         quick_key(key,ids[i]);
     }
     lv_obj_t *bar=mk_box(p,16,289,224,54,9,tile);
-    quick_key(bar,58);
+    lv_obj_add_flag(bar,FL_CLICKABLE|FL_PRESS_LOCK);
+    lv_obj_clear_flag(bar,1u<<15);
+    lv_obj_add_event_cb(bar,panel_slide,0,s);
     status_mask(bar,f,ART_Q4,7,7,ink);
     passive(mk_box(bar,56,24,147,6,3,shade(ink,100)));
     s->level=mk_box(bar,56,24,1,6,3,ink);

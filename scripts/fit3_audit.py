@@ -121,7 +121,7 @@ def audit(tag):
         return result["files"][0]
 
     parent = "root"
-    for folder in [*os.getenv("DW_GDRIVE_FOLDER", "Warhammer40k VOX RELAY").split("/"), tag]:
+    for folder in [*os.getenv("DW_GDRIVE_FOLDER", "Warhammer40k VOX RELAY/BIN").split("/"), tag]:
         item = child(parent, folder)
         require(
             item["mimeType"] == "application/vnd.google-apps.folder",

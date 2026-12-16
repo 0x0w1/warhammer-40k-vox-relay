@@ -54,6 +54,7 @@ static void health_page(AppSkin *a) {
             box(a,x,210-h,7,h,!bins[i]?a->dim:i==hour?WHITE_INK:a->ink);
         }
     }
+    static const u8 details[]={0x14,0x13,0x32};
     static const char *const fields[]={"HEART RATE","STRESS","EST. DIST."};
     for(int i=0;i<3;i++){
         int y=267+50*i;
@@ -76,8 +77,11 @@ static void health_page(AppSkin *a) {
             put(put2(put(putn(b,n/100,1),"."),n%100)," km");
         }
         app_right(a,y,FONT_TITLE,WHITE_INK,b);
+        hit(a,0,y-25,256,50,details[i]);
     }
-    hit(a,0,45,256,350,ORIGINAL);
+    /* AZA3 Health summary (0x2c1e6884). Steps includes distance and calories.
+       Keep the title as the route to the full Samsung Health list. */
+    hit(a,0,45,256,197,0x32);
 }
 static void world_page(AppSkin *a){
     u32 n=F(0x2c14072c,u32,(void))();
@@ -109,7 +113,7 @@ static void world_page(AppSkin *a){
     hit(a,0,45,256,350,ORIGINAL);
 }
 static void calc_page(AppSkin *a){
-    static const char *const keys[]={"AC","","%","÷","7","8","9","×","4","5","6","-","1","2","3","+","±","0",".","="};
+    static const char keys[][3]={"AC","","%","÷","7","8","9","×","4","5","6","-","1","2","3","+","±","0",".","="};
     a->value[1]=app_right(a,65,FONT_MENU,MUTED,"");
     a->value[0]=app_right(a,103,FONT_LARGE,WHITE_INK,"0");
     for(int i=0;i<20;i++){
@@ -150,7 +154,7 @@ static void settings_page(AppSkin *a){
         app_left(a,53,y,FONT_MENU,WHITE_INK,names[i]);
         app_left(a,223,y,FONT_TITLE,a->ink,">");
         box(a,13,y+28,230,1,a->dim);
-        hit(a,0,y-27,250,54,20+i);
+        hit(a,0,y-27,250,54,0x37+i);
     }
     a->header=head;
 }
@@ -284,8 +288,8 @@ static void utility_page(AppSkin *a){
 }
 static void utility_tap(AppSkin *a,u32 key){
     lv_obj_t *r=a->root;
-    if(a->app==APP_SETTINGS && key>=20 && key<31){
-        wm_open(2,0x37+key-20,0,0xf);
+    if(a->app==APP_SETTINGS || a->app==APP_HEALTH){
+        wm_open(2,key,0,0xf);
     } else if(a->app==APP_CALENDAR){
         if(key==10 || key==11){
             if(key==10 && a->month>1971*12) a->month--;

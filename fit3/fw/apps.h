@@ -12,6 +12,8 @@
 #define NODE(p,n) (*(lv_obj_t **)((p)+(n)))
 enum { APP_MEDIA, APP_FIND, APP_WEATHER, APP_TIMER, APP_STOPWATCH,
        APP_WORLD, APP_CALC, APP_CALENDAR, APP_CAMERA, APP_HEALTH, APP_SETTINGS, APP_ALARM };
+static const char *const app_names[]={"MEDIA","FIND PHONE","WEATHER","TIMER","STOPWATCH",
+        "WORLD CLOCK","CALCULATOR","CALENDAR","CAMERA","HEALTH","SETTINGS","ALARM"};
 enum { OBJ_CLASS=0x2c32ae74, LABEL_CLASS=0x2c388a94, IMAGE_CLASS=0x2c388b94,
        BUTTON_CLASS=0x2c388b5c, ARC_CLASS=0x2c388d08 };
 enum { CHILD_CREATED=35, CHILD_DELETED=36, SHORT_TAP=4 };
@@ -562,8 +564,6 @@ static u32 page_state(AppSkin *a,u8 *p) {
     }
 }
 __attribute__((noinline)) static void skin_page(AppSkin *a,u8 *p) {
-    static const char *const names[]={"MEDIA","FIND PHONE","WEATHER","TIMER","STOPWATCH",
-        "WORLD CLOCK","CALCULATOR","CALENDAR","CAMERA","HEALTH","SETTINGS","ALARM"};
     lv_obj_t *r=a->root;
     a->building=1;
     a->changed=0;
@@ -627,7 +627,7 @@ __attribute__((noinline)) static void skin_page(AppSkin *a,u8 *p) {
         }
         a->history=0;
     }
-    action(a,label(a,12,21,158,FONT_TITLE,a->ink,ALIGN_LEFT,names[a->app]),ORIGINAL);
+    action(a,label(a,12,21,158,FONT_TITLE,a->ink,ALIGN_LEFT,app_names[a->app]),ORIGINAL);
     a->clock=label(a,174,21,70,FONT_INFO,WHITE_INK,ALIGN_RIGHT,"");
     box(a,12,41,233,1,a->ink);
     if (a->app>=APP_WORLD) {

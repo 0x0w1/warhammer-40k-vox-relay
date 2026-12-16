@@ -31,7 +31,7 @@ v0.5.0~v0.8.2는 시계의 `/nand/system`이 꽉 차서 25%에서 설치가 실�
 
 - 사용자에게는 쉬운 한국어로 설명합니다.
 - 개발 흐름은 jig(`develop` → `main`)를 따르고, 버전 등급은 `.jig/versioning.md` 기준입니다.
-- 배포 패키지는 Google Drive(`Warhammer40k VOX RELAY/<태그>`)에만 올리고, 이 Mac의 gcloud 인증으로 Drive REST API를 curl로 호출합니다(`make fit3-fw-release`). Drive 링크는 GitHub(릴리즈 노트, README, 이슈)에 올리지 않습니다.
+- 배포 패키지는 Google Drive(`Warhammer40k VOX RELAY/BIN/<태그>`, 앱은 `Warhammer40k VOX RELAY/APK/fit3-toolkit-<버전>.apk`)에만 올리고, 이 Mac의 gcloud 인증으로 Drive REST API를 curl로 호출합니다(`make fit3-fw-release`). Drive 링크는 GitHub(릴리즈 노트, README, 이슈)에 올리지 않습니다.
 
 ## 핏3 시안과 기능 검수 후 배포
 

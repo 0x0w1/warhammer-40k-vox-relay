@@ -236,10 +236,11 @@ __attribute__((section(".text.hook.home_destroy"))) u32 home_destroy(u32 a, u32 
 #define MN_ROW_H 49
 #define MN_GAP 7
 #define MN_TOP 53
-typedef struct { u8 id; char name[12]; } WinName;
-static const WinName MN_NAMES[] = {
-    { 0x08, "HEALTH" }, { 0x1c, "MEDIA" }, { 0x22, "FIND PHONE" }, { 0x4a, "WEATHER" }, { 0x4e, "CALENDAR" }, { 0x36, "SETTINGS" },
-    { 0x1d, "TIMER" }, { 0x90, "ALARM" }, { 0x4d, "STOPWATCH" }, { 0x2b, "WORLD CLOCK" }, { 0x47, "CAMERA" }, { 0x8c, "CALCULATOR" },
+/* Match the app title table in apps.h without storing a second set of labels. */
+static const u8 app_windows[] = {
+    [APP_MEDIA]=0x1c, [APP_FIND]=0x22, [APP_WEATHER]=0x4a, [APP_TIMER]=0x1d,
+    [APP_STOPWATCH]=0x4d, [APP_WORLD]=0x2b, [APP_CALC]=0x8c, [APP_CALENDAR]=0x4e,
+    [APP_CAMERA]=0x47, [APP_HEALTH]=0x08, [APP_SETTINGS]=0x36, [APP_ALARM]=0x90,
 };
 typedef struct {
     u32 magic; lv_obj_t *scr, *list, *row[MN_ROWS], *b_face, *l_face, *b_menu, *l_menu, *b_theme, *l_theme, *b_clock, *l_clock, *b_screen, *l_screen, *b_popup, *l_popup, *note;
@@ -255,7 +256,7 @@ static Menu *menu_get(void) {
     return m && m->magic == MENU_MAGIC ? m : 0;
 }
 static char *put_name(char *b, i32 win) {
-    for (u32 i = 0; i < sizeof MN_NAMES / sizeof MN_NAMES[0]; i++) if (MN_NAMES[i].id == win) return put(b, MN_NAMES[i].name);
+    for (u32 i = 0; i < sizeof app_windows; i++) if (app_windows[i] == win) return put(b, app_names[i]);
     static const char HEX[] = "0123456789ABCDEF";
     b = put(b, "WINDOW 0X"); *b++ = HEX[(win >> 4) & 15]; *b++ = HEX[win & 15]; *b = 0; return b;
 }
@@ -357,7 +358,7 @@ static lv_obj_t *menu_build(const Cfg *cfg) {
     m->b_popup = mn_key(m, y, &m->l_popup, on_face_cfg); y += MN_ROW_H + MN_GAP;
     m->b_face = mn_key(m, y, &m->l_face, on_cfg); y += MN_ROW_H + MN_GAP;
     m->b_menu = mn_key(m, y, &m->l_menu, on_cfg); y += MN_ROW_H + MN_GAP;
-    mk_text(l, 12, y + 6, SCREEN_W - 24, FT_LOG, WHITE_INK, ALIGN_CENTER, "VOX RELAY FW  v0.20.0");
+    mk_text(l, 12, y + 6, SCREEN_W - 24, FT_LOG, WHITE_INK, ALIGN_CENTER, "VOX RELAY FW  v0.21.0");
     m->note = mk_text(l, 12, y + 30, SCREEN_W - 24, FT_LOG, WHITE_INK, ALIGN_CENTER, cfg->safe ? "SAFE MODE TRIPPED" : "");
     menu_colors(m); menu_labels(m);
     lv_obj_add_event_cb(scr, on_menu_screen, 0, m);

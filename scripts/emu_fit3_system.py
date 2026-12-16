@@ -310,7 +310,12 @@ def exercise(image, lang, out, win, theme, stock=False):
         e.hook(0x2C0E79A8, lambda em: e.write(em.arg(0), presets) or 1)
     if win == 0x48:
         # The quick-panel service supplies a shortcut order and 30..255 brightness.
-        e.stub(0x2C0E4570, 192)
+        # Run the stock Display quantizer. Only stub settings I/O and phone sync.
+        levels, synced = [192], []
+        e.hook(0x2C0E4570, lambda em: levels[-1])
+        e.stub(0x2C0E4150, 0)
+        e.hook(0x2C0E4520, lambda em: levels.append(em.arg(0)) or 0)
+        e.hook(0x2C1B2240, lambda em: synced.append(em.arg(0)) or 0)
         e.hook(
             0x2C0E80CA,
             lambda em: e.write(em.arg(0), bytes([6, 1, 2, 3, 4, 5, 6]) + bytes(17))
@@ -386,7 +391,7 @@ def exercise(image, lang, out, win, theme, stock=False):
 
     if not stock:
         s.png(str(out / f"{win:02x}-{theme}.png"), 1)
-    if win in (0x0C, 0x0E, 0x1E, 0x20, 0x18, 0x19):
+    if win in (0x0C, 0x0E, 0x1E, 0x20, 0x18, 0x19, 0x32):
 
         def labels(parent):
             for child in children(e, parent):
@@ -399,6 +404,7 @@ def exercise(image, lang, out, win, theme, stock=False):
         expected = {
             0x0C: {"32:14", "2.48", "Steps", "km", "108", "3306"},
             0x0E: {"Distance", "km", "Save"},
+            0x32: {"Steps", "Distance", "km", "Calories"},
             0x1E: {"30", "secs", "1", "2", "5", "10", "mins"},
             0x20: {"00:00", "10m "},
         }
@@ -490,6 +496,24 @@ def exercise(image, lang, out, win, theme, stock=False):
                     ), (reading, step)
                 assert e.cstr(e.call(0x2C28DF00, display)) == reading
             assert e.u32(children(e, parent)[3] + 36) & 2
+        if win in (0x13, 0x14):
+            if win == 0x13:
+                e.call(0x2C27BE64, root, 0, 0)
+                s.settle(4)
+            touch = pointer(s)
+            y = 295 if win == 0x13 else 355
+            touch(110, y)
+            touch(110, y, 0)
+            s.settle(3)
+            def measure_labels(node):
+                for child in children(e, node):
+                    if e.u32(child) == 0x2C388A94:
+                        yield e.cstr(e.call(0x2C28DF00, child))
+                    else:
+                        yield from measure_labels(child)
+            status = list(measure_labels(root))
+            assert "Preparing..." in status, status
+            print("PASS measurement preparation", hex(win), flush=True)
         if win == 0x43:
             for j, key in enumerate(children(e, root)[3:13]):
                 x, y, r, b = struct.unpack("<4i", e.read(key + 20, 16))
@@ -513,7 +537,7 @@ def exercise(image, lang, out, win, theme, stock=False):
             assert pixel(177, 316) == 0xFFFF or pixel(177, 316) > 0xDF00
             routes = []
             e.hook(0x2C225DDC, lambda em: routes.append((em.arg(1), em.arg(2))) or 0)
-            for key in body[3:10]:
+            for key in body[3:9]:
                 assert e.u32(key + 36) & 2
                 e.call(0x2C27D8FC, key, 4, 0)
             assert routes == [
@@ -523,9 +547,36 @@ def exercise(image, lang, out, win, theme, stock=False):
                 (55, 0),
                 (58, 1),
                 (144, 0),
-                (58, 1),
             ], routes
-            e.stub(0x2C0E4570, 255)
+            routes.clear()
+            touch = pointer(s)
+            touch(145, 316)
+            touch(145, 316, 0)
+            assert levels == [192, 130] and synced == [5], (levels, synced)
+            for x, expected in [(145,130),(180,205),(245,255),(100,80),(38,30)]:
+                touch(x,316)
+                assert levels[-1] == expected, levels
+            touch(38,316,0)
+            assert synced == [5, 1] and not routes, (synced, routes)
+            touch(40, 316)
+            touch(40, 316, 0)
+            assert synced == [5, 1] and not routes
+            for step in range(10):
+                x = 72 + round(step * 147 / 9)
+                touch(x, 316)
+                touch(x, 316)
+                s.settle(2)
+                assert levels[-1] == 30 + 25 * step
+                marker = children(e, body[9])[-1]
+                assert e.u32(marker + 20) == 65 + step * 147 // 9
+            touch(219, 316, 0)
+            assert levels[-10:] == list(range(30, 256, 25)), levels
+            assert synced == [5, 1, 10] and not routes
+            assert not e.u32(panel + 36) & 1
+            levels.append(30)
+            s.settle(10)
+            assert e.u32(marker + 20) == 65
+            levels.append(255)
             e.stub(0x2C0E6EF4, 0)
             s.settle(10)
             assert e.cstr(e.call(0x2C28DF00, body[-1])) == "OFFLINE"
@@ -533,7 +584,7 @@ def exercise(image, lang, out, win, theme, stock=False):
             e.call(0x2C27D8FC, body[0], 4, 0)
             assert e.u32(panel + 36) & 1
             print(
-                "PASS quick routes, brightness, disconnect and stock panel", flush=True
+                "PASS quick routes, 10 brightness steps, drag and sync, disconnect and stock panel", flush=True
             )
     if win in (0x1F, 0x91) and not stock:
         panel = children(e, root)[-1]
