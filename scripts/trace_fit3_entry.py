@@ -20,9 +20,7 @@ def trace(pkg, destination, ids):
     failures = []
     with tempfile.TemporaryDirectory() as folder:
         image = Path(folder) / "main.bin"
-        image.write_bytes(package.raw(base.fwd.MAIN))
-        for name in ("dw_ui.bin", "dw_hg.bin"):
-            (image.parent / name).write_bytes(package.raw("/nand/system/image/" + name))
+        base.extract_image(package, image)
         for win in ids:
             module = base if win in base.APPS else extra
             frames = []

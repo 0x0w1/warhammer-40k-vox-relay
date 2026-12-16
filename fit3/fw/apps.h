@@ -5,7 +5,7 @@
  */
 #define app_child(o,i) F(0x2c27afb0, lv_obj_t *, (lv_obj_t *, i32))(o,i)
 #define app_count(o) F(0x2c27aff0, u32, (lv_obj_t *))(o)
-#define app_align(o,x,y) F(0x2c277c80, void, (lv_obj_t *,u32,i32,i32))(o,1,x,y)
+static void app_align(lv_obj_t *o,int x,int y) { F(0x2c277c80, void, (lv_obj_t *,u32,i32,i32))(o,1,x,y); }
 #define send_tap(o,code) F(0x2c27d8fc,void,(lv_obj_t *,u32,void *))(o,code,0)
 #define MODEL(addr) (*(u8 *volatile *)(addr))
 #define WORD(p,n) (*(const u32 *)((p)+(n)))
@@ -40,9 +40,14 @@ static u16 shade(u16 c,u32 factor) {
            (((c&31u)*factor)>>8);
 }
 static u32 widget_class(lv_obj_t *o) { return o ? *(const u32 *)o : 0; }
-static int is_widget(lv_obj_t *parent, u32 index, u32 type) {
-    return index < app_count(parent) && widget_class(app_child(parent,index)) == type;
+/* Return the checked child itself. Never index a native window twice
+ * when testing and then using a control. */
+static lv_obj_t *checked_child(lv_obj_t *parent, u32 index, u32 type) {
+    if (!parent || index >= app_count(parent)) return 0;
+    lv_obj_t *child = app_child(parent,index);
+    return widget_class(child)==type ? child : 0;
 }
+#define is_widget(parent,index,type) (checked_child(parent,index,type)!=0)
 static void passive(lv_obj_t *o) {
     lv_obj_clear_flag(o, FL_CLICKABLE | FL_SCROLLABLE);
 }
@@ -145,13 +150,14 @@ static void action(AppSkin *a,lv_obj_t *o,u32 key) {
     lv_obj_add_flag(o,FL_CLICKABLE);
     lv_obj_add_event_cb(o,app_tap,SHORT_TAP,a);
 }
-static lv_obj_t *box(AppSkin *a,int x,int y,int w,int h,u16 c) {
-    lv_obj_t *o=mk_box(a->header,x,y,w,h,0,c);
+#define box(a,x,y,w,h,c) app_box(a,PAIR(x,y),PAIR(w,h),c)
+static lv_obj_t *app_box(AppSkin *a,u32 xy,u32 wh,u16 c) {
+    lv_obj_t *o=packed_box(a->header,xy,wh,c);
     passive(o); return o;
 }
 /* Keep repeated label calls in four registers. Both coordinates are signed
  * so long scrolling lists and icons crossing the edge retain their positions. */
-#define label(a,x,y,w,id,c,align,text) packed_label(a,(u16)(x)|((u32)(y)<<16), \
+#define wide_label(a,x,y,w,id,c,align,text) packed_label(a,(u16)(x)|((u32)(y)<<16), \
     (u16)(c)|((u32)((w)-1)<<16)|((u32)(id)<<24)|((u32)(align)<<30),text)
 static lv_obj_t *packed_label(AppSkin *a,u32 xy,u32 style,const char *text) {
     int x=(short)xy,y=(int)xy>>16,w=1+(u8)(style>>16),id=(style>>24)&63,align=style>>30;
@@ -164,6 +170,17 @@ static lv_obj_t *packed_label(AppSkin *a,u32 xy,u32 style,const char *text) {
     passive(o);
     return o;
 }
+/* One word for fixed labels: x:8, y:9, width-1:8, font:5, alignment:2.
+ * Use the original signed layout for scrolling content and off-screen art. */
+static lv_obj_t *fixed_label(AppSkin *a,u32 layout,u16 color,const char *text) {
+    u32 style=color | ((layout>>1)&0x1fff0000u) | (layout&0xc0000000u);
+    return packed_label(a,PAIR((u8)layout,(layout>>8)&511),style,text);
+}
+#define label(a,x,y,w,id,c,align,text) \
+    (__builtin_constant_p(x) && __builtin_constant_p(y) && __builtin_constant_p(w) && \
+     __builtin_constant_p(id) && (u32)(x)<256 && (u32)(y)<512 && (u32)(id)<32 ? \
+     fixed_label(a,(u32)(x)|((u32)(y)<<8)|((u32)((w)-1)<<17)|((u32)(id)<<25)|((u32)(align)<<30),c,text) : \
+     wide_label(a,x,y,w,id,c,align,text))
 static lv_obj_t *art(AppSkin *a,int x,int y,int symbol,u16 c) {
     const SmoothGlyph *m=&a->fonts[FONT_ART].glyphs[symbol-33];
     char b[2]={(char)symbol,0};
@@ -379,16 +396,10 @@ static void watch_ready(AppSkin *a) {
 static void lap_history(AppSkin *a) {
     const u8 *p=STOP_DATA;
     char b[20];
-    for(int j=0;j<2;j++) {
-        int x=j?217:17;
-        box(a,x,5,22,2,a->ink); box(a,x,395,22,2,a->ink);
-        box(a,j?251:3,53,2,22,a->ink);
-        box(a,j?251:3,78,2,13,a->dim);
-        box(a,j?251:3,325,2,24,a->dim);
+    for(int i=0;i<RAIL_COUNT;i++) {
+        const RailPart *l=&rails[i];
+        box(a,l->x,l->y,l->width,l->height,l->dim?a->dim:a->ink);
     }
-    box(a,15,54,226,1,a->dim);
-    box(a,15,53,28,2,a->ink);
-    box(a,213,53,28,2,a->ink);
     action(a,label(a,8,31,240,FONT_LAPHEAD,a->ink,ALIGN_CENTER,"LAP HISTORY"),ORIGINAL);
     u32 count=p[248];
     u32 ms=WORD(p,8+4*count);
@@ -454,7 +465,7 @@ static char *temperature(char *b,int v) {
 static void local_hm(AppSkin *a,char *b,const u8 *w,u32 stamp) {
     /* Use the stock weather timezone conversion, including half-hour offsets. */
     u32 sec=F(0x2c16e670,u32,(u32,const u8 *))(stamp,w+248), h=sec/3600%24;
-    put2(put(put2(b,a->clock12?(h+11)%12+1:h),":"),sec/60%60);
+    format_hm(b,h,sec/60%60,a->clock12);
 }
 static int weather_art(AppSkin *a,int x,int y,u8 kind,int day,int small) {
     /* AZA3 condition names at 0x2c2dcba4, independent of locale. */
@@ -654,11 +665,7 @@ static void app_refresh(lv_timer_t *timer) {
     u32 now=lv_tick_get();
     if (!a->time[0] || now-a->refreshed>=500) {
         a->refreshed=now;
-        i32 rt[12]; fill8(rt,0,sizeof rt);
-        char b[6]; rtc_get_time(rt);
-        u32 hh=rt[3];
-        if (a->clock12) hh=hh%12 ? hh%12 : 12;
-        put2(put(put2(b,hh),":"),rt[2]);
+        char b[6]; current_hm(b,a->clock12);
         TXT(a->clock,a->time,b);
         if (a->app==APP_MEDIA) media_values(a,p);
         if (a->app==APP_TIMER && a->value[0]) timer_values(a,p);
@@ -684,7 +691,7 @@ static void app_event(lv_event_t *e) {
         F(0x2c28a634,void,(lv_timer_t *))(a->timer); /* lv_timer_ready */
     }
 }
-__attribute__((used,noinline)) static u32 decorate_app(u32 screen, u8 app) {
+u32 decorate_app(u32 screen, u32 app) {
     if (!screen || is_stock(BOOT_HOME_STOCK) || is_stock(BOOT_MENU_STOCK)) return screen;
     AppSkin *a=app_malloc(sizeof *a);
     if (!a) return screen;
@@ -703,31 +710,31 @@ __attribute__((used,noinline)) static u32 decorate_app(u32 screen, u8 app) {
         pf_init(&a->korean,&a->hg.log,5,1,0);
         a->korean.hg=&a->hg;
     }
-    if (app>=APP_WORLD) {
-        for (int i=FONT_MENU;i<=FONT_UTILITY;i++) {
-            if (i==FONT_MENU || i==FONT_TITLE || i==FONT_INFO ||
-                (i==FONT_LARGE && (app==APP_HEALTH || app==APP_ALARM || app==APP_WORLD || app==APP_CALC)) ||
-                (i==FONT_TINY && app==APP_HEALTH) || (i==FONT_KEY && app==APP_CALC) ||
-                (i==FONT_TOTAL && app==APP_HEALTH) || (i==FONT_TRACK && app==APP_CALENDAR) ||
-                (i==FONT_UTILITY && app!=APP_ALARM && app!=APP_CALENDAR)) {
-                if (!font_load(&a->fonts[i],i)) goto fail;
-                if (a->hg.ok) a->fonts[i].f.fallback=&a->korean.f;
-            }
-        }
-    } else for (int i=FONT_MENU;i<=FONT_ART;i++) {
-        if (i==FONT_TIMER && app!=APP_TIMER) continue;
-        if (i==FONT_WATCH && app!=APP_STOPWATCH) continue;
-        if (i==FONT_FRACTION && app<APP_WEATHER) continue;
-        if (i==FONT_TEMP && app!=APP_WEATHER) continue;
-        if (i==FONT_TRACK && app!=APP_MEDIA && app!=APP_TIMER) continue;
-        if (i==FONT_FIND && app!=APP_FIND) continue;
-        if (i==FONT_TINY && app!=APP_MEDIA && app!=APP_WEATHER) continue;
-        if (i==FONT_RITES) continue;
-        if (i==FONT_ART && (app==APP_STOPWATCH || app==APP_TIMER)) continue;
+    /* Load in font id order, preserving the lazy timer dial and lap fonts. */
+#define FONT_BIT(name) (1u << FONT_##name)
+    _Static_assert(FONT_UTILITY < 32, "app font mask overflow");
+    static const u32 extras[] = {
+        [APP_MEDIA]     = FONT_BIT(TRACK) | FONT_BIT(TINY) | FONT_BIT(ART),
+        [APP_FIND]      = FONT_BIT(FIND) | FONT_BIT(ART),
+        [APP_WEATHER]   = FONT_BIT(FRACTION) | FONT_BIT(TEMP) | FONT_BIT(TINY) | FONT_BIT(ART),
+        [APP_TIMER]     = FONT_BIT(TIMER) | FONT_BIT(FRACTION) | FONT_BIT(TRACK),
+        [APP_STOPWATCH] = FONT_BIT(WATCH) | FONT_BIT(FRACTION),
+        [APP_WORLD]     = FONT_BIT(LARGE) | FONT_BIT(UTILITY),
+        [APP_CALC]      = FONT_BIT(LARGE) | FONT_BIT(KEY) | FONT_BIT(UTILITY),
+        [APP_CALENDAR]  = FONT_BIT(TRACK),
+        [APP_CAMERA]    = FONT_BIT(UTILITY),
+        [APP_HEALTH]    = FONT_BIT(TINY) | FONT_BIT(LARGE) | FONT_BIT(TOTAL) | FONT_BIT(UTILITY),
+        [APP_SETTINGS]  = FONT_BIT(UTILITY),
+        [APP_ALARM]     = FONT_BIT(LARGE),
+    };
+    u32 fonts=extras[app] | FONT_BIT(MENU) | FONT_BIT(TITLE) | FONT_BIT(INFO);
+    for (int i=FONT_MENU;i<=FONT_UTILITY;i++) {
+        if (!(fonts & (1u<<i))) continue;
         if (!font_load(&a->fonts[i],i)) goto fail;
-        if (a->hg.ok && (i==FONT_TRACK || i==FONT_INFO || i==FONT_TITLE))
+        if (a->hg.ok && (app>=APP_WORLD || i==FONT_TRACK || i==FONT_INFO || i==FONT_TITLE))
             a->fonts[i].f.fallback=&a->korean.f;
     }
+#undef FONT_BIT
     a->timer=lv_timer_create(app_refresh,app==APP_STOPWATCH?40:125,a);
     if (!a->timer) goto fail;
     lv_obj_add_event_cb(a->root,app_event,0,a);
@@ -742,7 +749,7 @@ fail:
  * arguments and eight-byte stack alignment, then share one tail per family. */
 __attribute__((naked,used,section(".text.hook.decorate_app_tail")))
 static void decorate_app_tail(void) {
-    __asm__("ldr.w ip,[lr,#-1]\n blx ip\n mov r1,r4\n pop {r4,lr}\n b.w decorate_app");
+    __asm__("ldr.w ip,[lr,#-1]\n blx ip\n mov r1,r4\n pop {r4,lr}\n b.w view_app");
 }
 #define APP_WINDOW(name,addr,kind) \
     __attribute__((naked,aligned(4),section(".text.hook." #name))) u32 name(u32 a,u32 b,u32 c,u32 d) { \

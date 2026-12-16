@@ -18,6 +18,7 @@ typedef struct {
     int anchor, dragged;
     u16 accent;
     Hangul *ko;
+    u8 stages[22]; /* sleep timeline, zero means no sample */
 } StatusView;
 static void status_delete(lv_event_t *e) {
     StatusView *s=lv_event_get_user_data(e);
@@ -55,12 +56,7 @@ static void panel_level(StatusView *s,u32 n) {
 }
 static void status_refresh(lv_timer_t *t) {
     StatusView *s=timer_user_data(t);
-    i32 rt[12]; fill8(rt,0,sizeof rt);
-    rtc_get_time(rt);
-    u32 h=rt[3];
-    if(s->twelve) h=h%12?h%12:12;
-    char b[6];
-    put2(put(put2(b,h),":"),rt[2]);
+    char b[6]; current_hm(b,s->twelve);
     TXT(s->clock,s->time,b);
     if(s->link) {
         u32 n=F(0x2c0e4570,u32,(void))();
@@ -148,16 +144,34 @@ static void quick_page(StatusView *s,lv_obj_t *p,u16 ink) {
     status_mask(p,f,ART_Q6,71,349,ink);
     s->link=mk_text(p,113,360,130,&f[1].f,MUTED,ALIGN_LEFT,"");
 }
+static StatusView *status_new(lv_obj_t *root,u32 ids,u16 ink) {
+    StatusView *s=app_malloc(sizeof *s);
+    if(!s) return 0;
+    fill8(s,0,sizeof *s);
+    for(int i=0;ids;i++,ids>>=8) if(!font_load(s->fonts+i,ids&255)) {
+        font_drop(s->fonts,4);app_free(s);return 0;
+    }
+    s->root=root;
+    s->accent=ink;
+    return s;
+}
+static StatusView *sheet(lv_obj_t *root,u32 ids,u16 ink) {
+    StatusView *s=status_new(root,ids,ink);
+    if(!s) return 0;
+    s->panel=mk_root(root);
+    lv_obj_add_event_cb(s->panel,status_delete,EV_DELETE,s);
+    return s;
+}
+#define FONTS(a,b,c,d) ((a)|((b)<<8)|((c)<<16)|((u32)(d)<<24))
 static int status_page(lv_obj_t *root,u32 kind,u16 ink,int twelve) {
     int warn=kind==WARNING,quick=kind==PANEL;
     int idx=quick?0:warn?1:2;
     lv_obj_t *source=quick?app_child(root,0):root;
     if(!source || !is_widget(source,idx,LABEL_CLASS)) return 0;
-    StatusView *s=app_malloc(sizeof *s);
+    int first=quick?FONT_QUICK:FONT_PERCENT;
+    StatusView *s=status_new(source,FONTS(first,first+1,first+2,0),ink);
     if(!s) return 0;
-    fill8(s,0,sizeof *s);
-    s->twelve=twelve; s->index=idx; s->root=source;
-    for(int i=0;i<3;i++) if(!font_load(&s->fonts[i],(quick?FONT_QUICK:FONT_PERCENT)+i)) goto fail;
+    s->twelve=twelve; s->index=idx;
     s->timer=lv_timer_create(status_refresh,500,s);
     if(!s->timer) goto fail;
     lv_obj_t *o=mk_root(root);
@@ -233,33 +247,25 @@ static void native_layout(lv_obj_t *root,u32 kind,u16 ink) {
         for(int i=0;i<4;i++)
             if(!is_widget(p,i,i&1?LABEL_CLASS:IMAGE_CLASS)) return;
     } else if(kind==STRESS) {
-        for(int i=0;i<3;i++) {
-            if(!is_widget(p,0,OBJ_CLASS)) return;
-            p=app_child(p,0);
-        }
-        if(!is_widget(p,1,OBJ_CLASS) || !is_widget(app_child(p,1),3,LABEL_CLASS) ||
-           !is_widget(p,2,LABEL_CLASS) || !is_widget(p,3,OBJ_CLASS) ||
-           !is_widget(app_child(p,3),0,LABEL_CLASS)) return;
+        for(int i=0;i<3;i++) p=checked_child(p,0,OBJ_CLASS);
+        if(!checked_child(checked_child(p,1,OBJ_CLASS),3,LABEL_CLASS) ||
+           !is_widget(p,2,LABEL_CLASS) ||
+           !checked_child(checked_child(p,3,OBJ_CLASS),0,LABEL_CLASS)) return;
     } else if(kind==PIN) {
         if(!is_widget(p,1,LABEL_CLASS)) return;
         for(int j=3;j<13;j++)
-            if(!is_widget(p,j,OBJ_CLASS) || !is_widget(app_child(p,j),0,LABEL_CLASS)) return;
+            if(!checked_child(checked_child(p,j,OBJ_CLASS),0,LABEL_CLASS)) return;
     } else if(kind==LINK) {
-        if(!is_widget(p,1,OBJ_CLASS) || !is_widget(p,2,BUTTON_CLASS) ||
-           !is_widget(app_child(p,2),0,LABEL_CLASS)) return;
+        if(!is_widget(p,1,OBJ_CLASS) || !checked_child(checked_child(p,2,BUTTON_CLASS),0,LABEL_CLASS)) return;
     } else {
-        if(!is_widget(p,0,OBJ_CLASS)) return;
-        p=app_child(p,0);
+        p=checked_child(p,0,OBJ_CLASS);
         if(!is_widget(p,0,IMAGE_CLASS) || !is_widget(p,1,LABEL_CLASS) ||
-           !is_widget(p,2,LABEL_CLASS) || !is_widget(p,3,OBJ_CLASS) ||
-           !is_widget(app_child(p,3),0,LABEL_CLASS)) return;
+           !is_widget(p,2,LABEL_CLASS) || !checked_child(checked_child(p,3,OBJ_CLASS),0,LABEL_CLASS)) return;
     }
-    StatusView *s=app_malloc(sizeof *s);
+    StatusView *s=status_new(p,FONTS(FONT_STATUS,kind==PIN?FONT_PIN:FONT_SIGNAL,0,0),ink);
     if(!s) return;
-    fill8(s,0,sizeof *s);
     lv_obj_add_event_cb(p,status_delete,EV_DELETE,s);
     SmoothFont *f=s->fonts;
-    if(!font_load(f,FONT_STATUS) || !font_load(f+1,kind==PIN?FONT_PIN:FONT_SIGNAL)) return;
     if(kind==POWER) {
         clear_padding(p);
         status_text(p,f,31,ink,"POWER");
@@ -315,12 +321,9 @@ static void native_layout(lv_obj_t *root,u32 kind,u16 ink) {
         static const u16 zones[]={0x6ed9,0xfe2b,0xfbae};
         for(int j=0;j<4;j++) status_mask(p,f+1,ART_ZONE0+j,27,92,j?zones[j-1]:ink);
         s->marker=mk_box(p,0,0,11,11,6,WHITE_INK); passive(s->marker);
-        lv_obj_t *list=app_child(root,0);
-        if(is_widget(list,1,OBJ_CLASS)) {
-            lv_obj_t *next=app_child(list,1);
-            if(is_widget(next,0,OBJ_CLASS) && is_widget(app_child(next,0),0,LABEL_CLASS))
-                app_align(app_child(app_child(next,0),0),5,22);
-        }
+        lv_obj_t *next=checked_child(app_child(root,0),1,OBJ_CLASS);
+        lv_obj_t *title=checked_child(checked_child(next,0,OBJ_CLASS),0,LABEL_CLASS);
+        if(title) app_align(title,5,22);
         s->value=status_text(p,f+2,180,WHITE_INK,"--");
         lv_obj_t *breath=mk_box(p,15,331,226,48,8,0x10e5);
         lv_obj_add_flag(breath,FL_CLICKABLE);
@@ -373,36 +376,56 @@ static void stroke(Rail *r,int x,int y,int w,int h,u16 color) {
     r->rect[1]=(r->rect[1]&65535u)|((u32)color<<16);
     F(0x2c27fc5c,void,(void *,void *,i32 *))(r->ctx,r->rect,area);
 }
-static void signal_draw(lv_event_t *e) {
+/* Shared frame geometry. Lap history uses ordinary objects; native screens
+ * draw into the current clip to avoid adding children to stock controls. */
+typedef struct { u16 y; u8 x, width, height, dim; } RailPart;
+static const RailPart rails[] = {
+    {5,17,22,2,0}, {395,17,22,2,0}, {53,3,2,22,0}, {78,3,2,13,1}, {325,3,2,24,1},
+    {5,217,22,2,0}, {395,217,22,2,0}, {53,251,2,22,0}, {78,251,2,13,1}, {325,251,2,24,1},
+    {54,15,226,1,1}, {53,15,28,2,0}, {53,213,28,2,0},
+};
+enum { RAIL_COUNT=sizeof rails/sizeof *rails, SIDE_COUNT=RAIL_COUNT-3 };
+static int begin_rail(Rail *r,lv_event_t *e) {
     lv_obj_t *o=lv_event_get_target(e);
-    if (o!=F(0x2c27d984,lv_obj_t *,(lv_event_t *))(e)) return;
+    if(o!=F(0x2c27d984,lv_obj_t *,(lv_event_t *))(e)) return 0;
     const i32 *bounds=(const i32 *)((u8 *)o+20);
-    if(bounds[2]-bounds[0]!=255 || bounds[3]-bounds[1]!=401) return;
+    if(bounds[2]-bounds[0]!=255 || bounds[3]-bounds[1]!=401) return 0;
+    r->ctx=F(0x2c27db4c,void *,(lv_event_t *))(e);
+    if(!r->ctx) return 0;
+    r->x=bounds[0]; r->y=bounds[1];
+    F(0x2c27fc10,void,(void *))(r->rect);
+    return 1;
+}
+static void draw_stages(lv_event_t *e) {
     Rail r;
-    r.ctx=F(0x2c27db4c,void *,(lv_event_t *))(e);
-    if(!r.ctx) return;
-    r.x=bounds[0]; r.y=bounds[1];
-    F(0x2c27fc10,void,(void *))(r.rect);
+    if(!begin_rail(&r,e)) return;
+    StatusView *s=lv_event_get_user_data(e);
+    u16 colors[]={WHITE_INK,0x66d8,s->accent,0x6318};
+    r.rect[0]=2; /* AZA3 rectangle corner radius */
+    for(int i=0;i<22;i++) if(s->stages[i]) {
+        int v=s->stages[i]-1;
+        stroke(&r,19+10*i,249+22*v,9,20,colors[v]);
+    }
+}
+static void signal_draw(lv_event_t *e) {
+    Rail r;
+    if(!begin_rail(&r,e)) return;
+    lv_obj_t *o=lv_event_get_target(e);
     u32 data=(u32)lv_event_get_user_data(e), kind=data>>24;
     /* Timer reuses its root. The editor rails must leave with the wheels,
        or DRAW_POST crosses the picker captions after cancel. */
     if(o==REC_SCREEN(0x1d) && !is_widget(o,0,LABEL_CLASS)) return;
     u16 ink=data, dim=kind==WARNING?0x21ca:shade(ink,100);
     /* Keep the centre and all touch controls clear, even for PIN and calls. */
-    for(int i=0;i<2;i++) {
-        int x=i?217:17;
-        stroke(&r,x,5,22,2,ink);
-        stroke(&r,i?241:12,9,3,6,dim);
-        stroke(&r,i?251:3,53,2,22,ink);
-        stroke(&r,i?251:3,78,2,13,dim);
-        stroke(&r,i?251:3,325,2,24,dim);
-        stroke(&r,x,395,22,2,ink);
+    int divider=kind==WALK || kind==VITAL || kind==PANEL || kind>=END_RING ||
+        kind==CHARGE || kind==WARNING || kind==PIN || kind==LINK || kind==POWER ||
+        kind==STRESS || kind==PULSE || kind==NOTICE || kind==EDIT;
+    for(int i=0;i<(divider?RAIL_COUNT:SIDE_COUNT);i++) {
+        const RailPart *l=&rails[i];
+        stroke(&r,l->x,l->y,l->width,l->height,l->dim?dim:ink);
     }
-    if(kind==WALK || kind==VITAL || kind==PANEL || kind>=END_RING || kind==CHARGE || kind==WARNING || kind==PIN || kind==LINK || kind==POWER || kind==STRESS || kind==PULSE || kind==NOTICE || kind==EDIT) {
-        stroke(&r,15,54,226,1,dim);
-        stroke(&r,15,53,28,2,ink);
-        stroke(&r,213,53,28,2,ink);
-    }
+    stroke(&r,12,9,3,6,dim);
+    stroke(&r,241,9,3,6,dim);
     if(kind==CHARGE || kind==WARNING) {
         /* Sample the on-screen stock label. Never poll flash in a draw pass. */
         unsigned index=kind==CHARGE?2:1, pct=0;
@@ -425,8 +448,8 @@ static void signal_draw(lv_event_t *e) {
         int linked=F(0x2c0e6ef4,int,(void))();
         for(int j=0;j<4;j++) stroke(&r,114+8*j,398-j,5,1+j,linked?ink:dim);
         if(!linked) stroke(&r,114,396,29,2,0xfbae);
-    } else if(kind==WALK || kind==VITAL || kind>=END_RING || kind==NOTICE || kind==EDIT || kind==POWER || kind==STRESS || kind==PULSE || kind==LINK || kind==PIN) { return;
-    } else if(kind==SPORT || kind==CALL || kind==VOX) {
+    } else if(divider) return;
+    else if(kind==SPORT || kind==CALL || kind==VOX) {
         static const u8 wave[]={2,3,5,2,6,3,1};
         for(int j=0;j<7;j++) stroke(&r,108+j*6,399-wave[j],4,wave[j],ink);
     } else {
@@ -481,27 +504,20 @@ static void inbox_page(lv_obj_t *root,int popup,u16 ink,int twelve) {
        WORD(rec,NOTICE_GROUP_ID)!=group || !rec[NOTICE_TEXT]) goto done;
     rec[NOTICE_APP_NAME-1]=rec[NOTICE_TEXT-1]=rec[NOTICE_ICON-1]=0;
     char *body=(char *)rec+NOTICE_TEXT;
-    if(!is_widget(root,!popup,OBJ_CLASS)) goto done;
-    lv_obj_t *parent=app_child(root,!popup);
+    lv_obj_t *parent=checked_child(root,!popup,OBJ_CLASS);
+    if(!parent) goto done;
     if(!popup) {
-        for(int j=0;j<2;j++) {
-            if(!is_widget(parent,0,OBJ_CLASS)) goto done;
-            parent=app_child(parent,0);
-        }
-        if(is_widget(parent,0,LABEL_CLASS)) lv_label_set_text(app_child(parent,0),body);
+        for(int j=0;j<2;j++) parent=checked_child(parent,0,OBJ_CLASS);
+        lv_obj_t *label=checked_child(parent,0,LABEL_CLASS);
+        if(label) lv_label_set_text(label,body);
         goto done;
     }
     if(!is_widget(parent,0,OBJ_CLASS) || !rec[NOTICE_APP_NAME]) goto done;
-    StatusView *s=app_malloc(sizeof *s);
+    StatusView *s=sheet(parent,FONTS(FONT_STATUS,FONT_BODY,0,0),ink);
     if(!s) goto done;
-    fill8(s,0,sizeof *s);
     SmoothFont *f=s->fonts;
-    if(!font_load(f,FONT_STATUS) || !font_load(f+1,FONT_BODY)) {
-        font_drop(f,2); app_free(s); goto done;
-    }
-    lv_obj_t *p=mk_root(parent);
+    lv_obj_t *p=s->panel;
     passive(p);
-    lv_obj_add_event_cb(p,status_delete,EV_DELETE,s);
     status_text(p,f,31,ink,"NOTIFICATION");
     char *app=(char *)rec+NOTICE_APP_NAME, initial[8];
     for(int i=0;i<3;i++) hangul(s,f+(i>0),5,(char *)rec+(i?i>1?NOTICE_TEXT:NOTICE_TITLE:NOTICE_APP_NAME));
@@ -510,10 +526,7 @@ static void inbox_page(lv_obj_t *root,int popup,u16 ink,int twelve) {
     passive(tile);
     passive(mk_text(tile,0,9,43,&f[1].f,PAPER,ALIGN_CENTER,initial));
     inbox_text(p,f,74,86,172,24,WHITE_INK,app);
-    i32 rt[12]; fill8(rt,0,sizeof rt); rtc_get_time(rt);
-    u32 h=rt[3];
-    if(twelve) h=h%12?h%12:12;
-    put2(put(put2(s->time,h),":"),rt[2]);
+    current_hm(s->time,twelve);
     inbox_text(p,f,74,111,150,23,MUTED,s->time);
     passive(mk_box(p,16,150,224,1,0,shade(ink,100)));
     inbox_text(p,f+1,17,174,222,30,ink,(char *)rec+NOTICE_TITLE);
@@ -599,20 +612,6 @@ static void edit_event(lv_event_t *e) {
         if(r[12]==2 && (n==4 || n==5)) send_tap(app_child(root,n-1),7);
     }
 }
-static StatusView *sheet(lv_obj_t *root,u32 ids,u16 ink) {
-    StatusView *s=app_malloc(sizeof *s);
-    if(!s) return 0;
-    fill8(s,0,sizeof *s);
-    for(int i=0;ids;i++,ids>>=8) if(!font_load(s->fonts+i,ids&255)) {
-        font_drop(s->fonts,4);app_free(s);return 0;
-    }
-    s->root=root;
-    s->accent=ink;
-    s->panel=mk_root(root);
-    lv_obj_add_event_cb(s->panel,status_delete,EV_DELETE,s);
-    return s;
-}
-#define FONTS(a,b,c,d) ((a)|((b)<<8)|((c)<<16)|((u32)(d)<<24))
 static void edit_alarm(lv_obj_t *root,u16 ink) {
     volatile u8 *r=ALARM_EDIT;
     if(r[12]!=1 || app_count(root)!=3 || r[17]>23 || r[18]>59) return;
@@ -730,7 +729,7 @@ static void sleep_page(lv_obj_t *root,u16 ink) {
     }
     hangul(s,f+3,4,range);
     status_text(p,f+3,214,MUTED,range);
-    u16 colors[]={WHITE_INK,0x66d8,ink,0x6318};
+    /* One clipped draw replaces 22 passive widgets and their styles. */
     for(int i=0;i<22;i++) {
         u32 sec=start+(2*i+1)*span/44;
         const u8 *q=r+91;
@@ -739,11 +738,12 @@ static void sleep_page(lv_obj_t *root,u16 ink) {
             const struct Stage *a=(const void *)q;
             u32 v=a->code-40001u;
             if(v<4 && sec>=a->from && sec<a->to) {
-                passive(mk_box(p,19+10*i,249+22*v,9,20,2,colors[v]));
+                s->stages[i]=v+1;
                 break;
             }
         }
     }
+    lv_obj_add_event_cb(p,draw_stages,24,s);
     status_text(p,f+3,367,MUTED,"Sleep stages");
 }
 static void ring_page(lv_obj_t *root,u16 ink,int kind) {
@@ -802,7 +802,7 @@ static void ring_page(lv_obj_t *root,u16 ink,int kind) {
                         ALIGN_CENTER,i?(alarm?"SNOOZE":"RESTART"):"STOP"));
     }
 }
-__attribute__((used,noinline)) static u32 system_theme(u32 screen,u32 kind) {
+__attribute__((noinline)) u32 system_theme(u32 screen,u32 kind) {
     if(!screen || is_stock(BOOT_HOME_STOCK) || is_stock(BOOT_MENU_STOCK)) return screen;
     lv_obj_t *root=(lv_obj_t *)screen;
     SaveFile f; face_cfg_load(&f);
@@ -859,7 +859,7 @@ __attribute__((used,noinline)) static u32 system_theme(u32 screen,u32 kind) {
  * arguments and eight-byte stack alignment, then share one tail per family. */
 __attribute__((naked,used,section(".text.hook.system_theme_tail")))
 static void system_theme_tail(void) {
-    __asm__("ldr.w ip,[lr,#-1]\n blx ip\n mov r1,r4\n pop {r4,lr}\n b.w system_theme");
+    __asm__("ldr.w ip,[lr,#-1]\n blx ip\n mov r1,r4\n pop {r4,lr}\n b.w view_system");
 }
 #define SIGNAL_WINDOW(id,name,addr,kind) \
     __attribute__((naked,aligned(4),section(".text.hook." #name))) u32 name##_create(u32 a,u32 b,u32 c,u32 d) { \

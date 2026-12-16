@@ -75,6 +75,7 @@ def check(stock, pkg):
         jobs.append((name, args, params))
 
     add("unit", ["make", "fit3-fw-test"])
+    add("views", emulator("emu_fit3_views", pkg))
     add(
         "watch", ["make", "fit3-fw-emu", f"STOCK={stock}", f"EMU_ARGS={q/'face'} {pkg}"]
     )

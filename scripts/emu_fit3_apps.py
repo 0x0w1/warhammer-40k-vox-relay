@@ -565,8 +565,39 @@ def check_routes(image):
     assert text(note) == "RESTART TO APPLY" and text(version) == expected_version
     assert e.u32(version+32) < e.u32(note+24)
     print("PASS firmware version stays above restart notice")
+    # The initial dispatch test runs without storage. Subsequent settings
+    # reload their files on each click, so exercise a writable store too.
+    store = SimpleNamespace(e=e, files={}, writes=[])
+    for addr, fn in ((0x2c0c575c, Rig._fopen), (0x2c142dcc, Rig._fread),
+                     (0x2c142ee0, Rig._fwrite), (0x2c142c24, Rig._fclose)):
+        e.hook(addr, partial(fn, store))
+    # Check the remaining settings by label and position. A short tap must
+    # not toggle them a second time before LVGL delivers CLICKED.
+    def toggle_setting(row, before, after):
+        label = children(e, row)[-1]
+        assert text(label) == before, (before, text(label))
+        e.call(A["event_send"], row, 4, 0)
+        assert text(label) == before
+        e.call(A["event_send"], row, 7, 0)
+        assert text(label) == after, (after, text(label))
+    toggle_setting(rows[-6], "SCREEN: AUTO", "SCREEN: ON")
+    toggle_setting(rows[-6], "SCREEN: ON", "SCREEN: AUTO")
+    toggle_setting(rows[-4], "FACE: VOX", "FACE: STOCK")
+    toggle_setting(rows[-3], "MENU: RITES", "MENU: RITES")
+    assert text(note) == "FACE: STOCK NEEDS RITES"
+    toggle_setting(rows[-4], "FACE: STOCK", "FACE: VOX")
+    assert len(sent) == len(expected)
+    print("PASS RITES screen policy and safe return from stock face")
     e.call(0x2c27b164,menu)
     print("PASS 12 RITES routes with duplicate taps suppressed")
+
+
+def extract_image(package, image):
+    image.write_bytes(package.raw(fwd.MAIN))
+    for name in ("dw_ui.bin", "dw_hg.bin", "dw_views.bin"):
+        path = "/nand/system/image/" + name
+        if path in package.index:
+            (image.parent / name).write_bytes(package.raw(path))
 
 
 def main(pkg, out):
@@ -576,9 +607,7 @@ def main(pkg, out):
     out.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as folder:
         image = Path(folder) / "main.bin"
-        (image.parent / "dw_ui.bin").write_bytes(package.raw("/nand/system/image/dw_ui.bin"))
-        (image.parent / "dw_hg.bin").write_bytes(package.raw("/nand/system/image/dw_hg.bin"))
-        image.write_bytes(package.raw(fwd.MAIN))
+        extract_image(package, image)
         check_routes(image)
         windows = [int(x) for x in os.environ["WINS"].split()] if "WINS" in os.environ else APPS
         for theme in map(int,os.getenv("THEMES","0 1 2 3 4 5").split()):

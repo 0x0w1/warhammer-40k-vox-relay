@@ -9,7 +9,7 @@ from functools import partial
 from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from emu_fit3_apps import pointer, Screen, children, A, Lang, Rig, fwd
+from emu_fit3_apps import extract_image, pointer, Screen, children, A, Lang, Rig, fwd
 
 APPS = {
     43: "WORLD CLOCK",
@@ -370,13 +370,7 @@ def main(pkg, out):
     out.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as folder:
         image = Path(folder) / "main.bin"
-        (image.parent / "dw_ui.bin").write_bytes(
-            package.raw("/nand/system/image/dw_ui.bin")
-        )
-        (image.parent / "dw_hg.bin").write_bytes(
-            package.raw("/nand/system/image/dw_hg.bin")
-        )
-        image.write_bytes(package.raw(fwd.MAIN))
+        extract_image(package, image)
         windows = (
             [int(x) for x in os.environ["WINS"].split()]
             if "WINS" in os.environ

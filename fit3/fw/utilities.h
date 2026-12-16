@@ -63,12 +63,8 @@ static void health_page(AppSkin *a) {
         app_left(a,46,y,FONT_INFO,MUTED,fields[i]);
         put(b,"--");
         if(!i){
-            u32 hr=hr_current(),last[3]; fill8(last,0,sizeof last);
-            if(hr && hr<255) put(putn(b,hr,1)," bpm");
-            else if(hr_last(last) && last[0]){
-                hr=((u8*)last)[6];
-                if(hr && hr<255) put(putn(put(b,"~"),hr,1)," bpm");
-            }
+            char *end=heart_text(b);
+            if(end) put(end," bpm");
         } else if(i==1){
             u32 v=LAST_STRESS->score;
             if(LAST_STRESS->timestamp && v<=100) putn(b,v,1);
@@ -99,7 +95,7 @@ static void world_page(AppSkin *a){
         ((char*)city)[83]=0;
         one_line(b,(char*)city+52,143,10);
         app_left(a,100,y-28,FONT_INFO,a->ink,b);
-        put2(put(put2(b,a->clock12?(h+11)%12+1:h),":"),m);
+        format_hm(b,h,m,a->clock12);
         app_left(a,100,y+3,FONT_LARGE,WHITE_INK,b);
         if(a->clock12) app_left(a,211,y+7,FONT_INFO,MUTED,h<12?"AM":"PM");
         int zone=(int)city[41]+F(0x2c0cb900,int,(void))();
@@ -180,7 +176,7 @@ static void alarm_page(AppSkin *a){
         u32 rec[7]; fill8(rec,0,sizeof rec); u8 *r=(u8*)rec,count=0;
         if(!F(0x2c15609e,int,(void*,u32,u32,u8*))(r,1,i,&count) || r[1]>23 || r[2]>59) break;
         int y=38+92*i,on=r[4];
-        char b[24];put2(put(put2(b,a->clock12?(r[1]+11)%12+1:r[1]),":"),r[2]);
+        char b[24];format_hm(b,r[1],r[2],a->clock12);
         app_left(a,16,y,FONT_LARGE,on?WHITE_INK:MUTED,b);
         if(a->clock12) app_left(a,135,y,FONT_INFO,MUTED,r[1]<12?"AM":"PM");
         for(int j=0;j<7;j++) b[j]=(r[3]>>j)&1?"SMTWTFS"[j]:'-';
@@ -261,7 +257,7 @@ static void calendar_tick(AppSkin *a) {
         char b[80];b[0]=0; i32 tm[12]; fill8(tm,0,sizeof tm);
         if(ok && count){
             F(0x2c0cbbbc,void,(u32,i32*))(record[118],tm);
-            put2(put(put2(b,a->clock12?(tm[3]+11)%12+1:tm[3]),":"),tm[2]);
+            format_hm(b,tm[3],tm[2],a->clock12);
         }
         lv_label_set_text(a->value[0],b);
         ((char*)record)[119]=0;

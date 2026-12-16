@@ -60,6 +60,7 @@ class Gates(unittest.TestCase):
         for failure in (
             "evidence",
             "watch",
+            "views",
             "apps29",
             "entry0",
             "windows",

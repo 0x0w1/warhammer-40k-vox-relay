@@ -6,6 +6,7 @@ import struct
 import zlib
 from math import sin, cos, radians
 from preview_fit3_signal import signal_masks, alert_masks, quick_masks
+from fit3_pack import pack_block
 from fit3_rites_art import masks, utility_masks
 
 from PIL import Image, ImageDraw, ImageFont
@@ -72,13 +73,21 @@ def generate(binary=False):
         data.extend(bitmap)
         if len(data)%2: data.append(0)
         lines.append(f'#define FONT_{name} {len(records)}')
-        records.append((start,zlib.crc32(data[start:]),len(data)-start,len(metrics),asc+desc,desc,4 if size else 1))
+        raw = bytes(data[start:])
+        # Monochrome masks have long runs of identical pixels. Only store a
+        # packed mask if it can expand in its original allocation.
+        if not size:
+            packed, gap = pack_block(raw)
+            if gap + len(packed) <= len(raw):
+                data[start:] = packed
+        records.append((start, zlib.crc32(raw), len(raw), len(metrics),
+                        asc+desc, desc, 4 if size else 1, len(data)-start))
     # Validate each descriptor before using its length or seeking to its pixels.
     lines.append(f"#define FONT_INDEX {len(data)}")
     lines.append("static const u32 FONT_RECORD_CRC[] = {")
     # Four descriptors per CRC bounds the loader stack cost to 64 bytes.
     for i in range(0,len(records),4):
-        entry = b''.join(struct.pack("<IIH4B2x", *r) for r in records[i:i+4]).ljust(64,b'\0')
+        entry = b''.join(struct.pack("<IIH4BH", *r) for r in records[i:i+4]).ljust(64,b'\0')
         lines.append(f"    {zlib.crc32(entry)}u,")
         data.extend(entry)
     lines.append('};')

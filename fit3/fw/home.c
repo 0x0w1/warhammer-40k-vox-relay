@@ -71,7 +71,17 @@ static void cfg_load(Cfg *c) {
 }
 static void cfg_save(const Cfg *c) { blob_save(CFG_PATH, c, sizeof *c); }
 
-static u32 boot_word(void) { u32 v = BOOT_WORD; return (v & 0xffff0000u) == BOOT_MAGIC ? v : BOOT_MAGIC; }
+/* An aligned AZA3 RAM address (0x20.. or 0x3c..), tagged separately
+ * from BOOT_MAGIC. Bit 2 distinguishes a cached image from stock flags. */
+#define VIEW_TAG 0x95000000u
+static int cached_views(u32 word) {
+    u32 base=(word^VIEW_TAG)&0xff000004;
+    return base==0x20000004 || base==0x3c000004;
+}
+static u32 boot_word(void) {
+    u32 v=BOOT_WORD;
+    return (v&0xffff0000u)==BOOT_MAGIC || cached_views(v) ? v : BOOT_MAGIC;
+}
 static void boot_set(u32 bit, int on) { u32 v = boot_word(); BOOT_WORD = on ? (v | bit) : (v & ~bit); }
 static int is_stock(u32 bit) { return (boot_word() & bit) != 0; }
 
@@ -80,6 +90,7 @@ static void face_cfg_load(SaveFile *f) {                        /* the watch fac
     fill8(f, 0, sizeof *f); f->magic = SAVE_MAGIC;
 }
 
+#include "views.h"
 #include "apps.h"
 
 /* ================= home: window 0x02 ================= */
@@ -242,11 +253,13 @@ static const u8 app_windows[] = {
     [APP_STOPWATCH]=0x4d, [APP_WORLD]=0x2b, [APP_CALC]=0x8c, [APP_CALENDAR]=0x4e,
     [APP_CAMERA]=0x47, [APP_HEALTH]=0x08, [APP_SETTINGS]=0x36, [APP_ALARM]=0x90,
 };
+enum { CFG_THEME, CFG_CLOCK, CFG_SCREEN, CFG_POPUP, CFG_FACE, CFG_MENU, CFG_COUNT };
+typedef struct { lv_obj_t *box, *label; } MenuKey;
 typedef struct {
-    u32 magic; lv_obj_t *scr, *list, *row[MN_ROWS], *b_face, *l_face, *b_menu, *l_menu, *b_theme, *l_theme, *b_clock, *l_clock, *b_screen, *l_screen, *b_popup, *l_popup, *note;
+    u32 magic; lv_obj_t *scr, *list, *note;
     lv_obj_t *title, *rule, *section, *arrow[MN_ROWS];
     SmoothFont font, heading;
-    struct { lv_obj_t *box, *label; } key[MN_ROWS + 6];
+    MenuKey key[MN_ROWS + CFG_COUNT], *settings;
     i16 win[MN_ROWS]; u8 nrow, nkeys, busy; Cfg cfg; SaveFile face;
 } Menu;
 
@@ -260,18 +273,17 @@ static char *put_name(char *b, i32 win) {
     static const char HEX[] = "0123456789ABCDEF";
     b = put(b, "WINDOW 0X"); *b++ = HEX[(win >> 4) & 15]; *b++ = HEX[win & 15]; *b = 0; return b;
 }
-static void on_row(lv_event_t *e);
-static lv_obj_t *mn_key(Menu *m, i32 y, lv_obj_t **lab, void (*cb)(lv_event_t *)) {
+static void on_menu_key(lv_event_t *e);
+static lv_obj_t *mn_key(Menu *m, i32 y, int row) {
     lv_obj_t *k = mk_box(m->list, 9, y, SCREEN_W - 18, MN_ROW_H, 4, C_KEYBG);
     set_border_width(k, 1);
-    int row=cb==on_row;
     const void *font=m->font.glyphs ? (const void *)&m->font.f : FT_LOG;
     if (row) m->arrow[m->nrow]=mk_text(k,11,14,28,font,WHITE_INK,ALIGN_LEFT,">>");
-    *lab = mk_text(k,row?44:9,14,row?190:220,font,WHITE_INK,ALIGN_LEFT,"");
+    lv_obj_t *lab = mk_text(k,row?44:9,14,row?190:220,font,WHITE_INK,ALIGN_LEFT,"");
     m->key[m->nkeys].box = k;
-    m->key[m->nkeys++].label = *lab;
-    lv_obj_add_event_cb(k, cb, 0, m);
-    return k;
+    m->key[m->nkeys++].label = lab;
+    lv_obj_add_event_cb(k, on_menu_key, EV_CLICKED, m);
+    return lab;
 }
 /* Each menu uses the same highlight as its watch face, on two dark surfaces. */
 static void menu_colors(Menu *m) {
@@ -288,39 +300,58 @@ static void menu_colors(Menu *m) {
     }
 }
 static void menu_labels(Menu *m) {
-    lv_label_set_text(m->l_face, m->cfg.home_stock ? "FACE: STOCK" : "FACE: VOX");
-    lv_label_set_text(m->l_menu, m->cfg.menu_stock ? "MENU: STOCK" : "MENU: RITES");
-    char b[32]; put(put(b, "HELMET: "), HELMET_NAME[m->face.theme]); lv_label_set_text(m->l_theme, b);
-    lv_label_set_text(m->l_clock, m->face.clock12 ? "CLOCK: 12H" : "CLOCK: 24H");
-    lv_label_set_text(m->l_popup, m->face.show_popup ? "HIDE APP POPUPS: OFF" : "HIDE APP POPUPS: ON");
-    lv_label_set_text(m->l_screen, m->face.keep_on ? "SCREEN: ON" : "SCREEN: AUTO");
+    lv_label_set_text(m->settings[CFG_FACE].label, m->cfg.home_stock ? "FACE: STOCK" : "FACE: VOX");
+    lv_label_set_text(m->settings[CFG_MENU].label, m->cfg.menu_stock ? "MENU: STOCK" : "MENU: RITES");
+    char b[32]; put(put(b, "HELMET: "), HELMET_NAME[m->face.theme]); lv_label_set_text(m->settings[CFG_THEME].label, b);
+    lv_label_set_text(m->settings[CFG_CLOCK].label, m->face.clock12 ? "CLOCK: 12H" : "CLOCK: 24H");
+    lv_label_set_text(m->settings[CFG_POPUP].label, m->face.show_popup ? "HIDE APP POPUPS: OFF" : "HIDE APP POPUPS: ON");
+    lv_label_set_text(m->settings[CFG_SCREEN].label, m->face.keep_on ? "SCREEN: ON" : "SCREEN: AUTO");
 }
-/* the watch face's settings: the helmet, the 12 h clock, the screen kept on. The face reads them when it is shown again. */
-static void on_face_cfg(lv_event_t *e) {
-    Menu *m = (Menu *)lv_event_get_user_data(e); lv_obj_t *t = lv_event_get_target(e);
-    if (lv_event_get_code(e) != EV_CLICKED) return;
-    SaveFile f; face_cfg_load(&f);                                 /* the face may have changed the tally or the clock since */
-    if (t == m->b_theme) f.theme = (u8)((f.theme + 1) % THEMES);
-    else if (t == m->b_clock) f.clock12 ^= 1;
-    else if (t == m->b_popup) f.show_popup ^= 1;
-    else if (t == m->b_screen) f.keep_on ^= 1;
-    else return;
-    blob_save(SAVE_PATH, &f, sizeof f); m->face = f; if (t == m->b_theme) menu_colors(m); motor_once(1, 1); menu_labels(m);
-}
-static void on_cfg(lv_event_t *e) {
-    Menu *m = (Menu *)lv_event_get_user_data(e); lv_obj_t *t = lv_event_get_target(e);
-    if (lv_event_get_code(e) != EV_CLICKED) return;
-    cfg_load(&m->cfg);                                           /* home may have cleared the boot counter since RITES opened */
-    if (t == m->b_face) { m->cfg.home_stock ^= 1; if (m->cfg.home_stock) m->cfg.menu_stock = 0; m->cfg.safe = 0; m->cfg.fails = 0; }
-    else if (t == m->b_menu) { if (m->cfg.home_stock) { motor_once(4, 1); lv_label_set_text(m->note, "FACE: STOCK NEEDS RITES"); return; } m->cfg.menu_stock ^= 1; }
-    else return;
-    cfg_save(&m->cfg); motor_once(1, 1); menu_labels(m);
-    lv_label_set_text(m->note, "RESTART TO APPLY");
-}
-static void on_row(lv_event_t *e) {
-    Menu *m = (Menu *)lv_event_get_user_data(e); lv_obj_t *t = lv_event_get_target(e);
-    if (lv_event_get_code(e) != EV_CLICKED || m->busy) return;
-    for (u32 i = 0; i < m->nrow; i++) if (m->row[i] == t) { m->busy = 1; motor_once(1, 1); wm_open(2, m->win[i], 0, 0xf); return; }
+/* The valid app rows come first. Skipped stock entries must not shift
+ * which setting is changed. Ignore events bubbled from other targets. */
+static void on_menu_key(lv_event_t *e) {
+    Menu *m = lv_event_get_user_data(e);
+    lv_obj_t *target = lv_event_get_target(e);
+    unsigned i = 0;
+    while (i < m->nkeys && m->key[i].box != target) i++;
+    if (i == m->nkeys) return;
+    if (i < m->nrow) {
+        if (m->busy) return;
+        m->busy = 1;
+        motor_once(1, 1);
+        wm_open(2, m->win[i], 0, 0xf);
+        return;
+    }
+    unsigned setting = i - m->nrow;
+    if (setting < CFG_FACE) {
+        SaveFile f;
+        face_cfg_load(&f); /* The face may have saved a new tally. */
+        if (setting == CFG_THEME) f.theme = (f.theme + 1) % THEMES;
+        else if (setting == CFG_CLOCK) f.clock12 ^= 1;
+        else if (setting == CFG_POPUP) f.show_popup ^= 1;
+        else f.keep_on ^= 1;
+        blob_save(SAVE_PATH, &f, sizeof f);
+        m->face = f;
+        if (setting == CFG_THEME) menu_colors(m);
+    } else {
+        cfg_load(&m->cfg); /* Refresh the healthy boot counter. */
+        if (setting == CFG_FACE) {
+            m->cfg.home_stock ^= 1;
+            if (m->cfg.home_stock) m->cfg.menu_stock = 0;
+            m->cfg.safe = m->cfg.fails = 0;
+        } else {
+            if (m->cfg.home_stock) {
+                motor_once(4, 1);
+                lv_label_set_text(m->note, "FACE: STOCK NEEDS RITES");
+                return;
+            }
+            m->cfg.menu_stock ^= 1;
+        }
+        cfg_save(&m->cfg);
+    }
+    motor_once(1, 1);
+    menu_labels(m);
+    if (setting >= CFG_FACE) lv_label_set_text(m->note, "RESTART TO APPLY");
 }
 static void on_menu_screen(lv_event_t *e) {
     Menu *m = (Menu *)lv_event_get_user_data(e); u32 code = lv_event_get_code(e);
@@ -346,19 +377,18 @@ static lv_obj_t *menu_build(const Cfg *cfg) {
         const u8 *row = (const u8 *)(APPLIST_TEMPLATE + 12u * order[k]);
         i32 win = *(const i16 *)(row + 2);
         if (row[0] < 1 || row[0] > 12 || win <= 0 || win > 0xa5 || win == WF_ID || win == MENU_ID) continue;
-        lv_obj_t *lab; m->row[m->nrow] = mn_key(m, y, &lab, on_row); m->win[m->nrow++] = (i16)win;
+        lv_obj_t *lab = mn_key(m, y, 1); m->win[m->nrow++] = (i16)win;
         put_name(b, win); lv_label_set_text(lab, b);
         y += MN_ROW_H + MN_GAP;
     }
     y += 10;
     m->section = mk_text(l, 12, y, SCREEN_W - 24, FT_LOG, WHITE_INK, ALIGN_LEFT, "-- COGITATOR CFG --"); y += 30;
-    m->b_theme = mn_key(m, y, &m->l_theme, on_face_cfg); y += MN_ROW_H + MN_GAP;
-    m->b_clock = mn_key(m, y, &m->l_clock, on_face_cfg); y += MN_ROW_H + MN_GAP;
-    m->b_screen = mn_key(m, y, &m->l_screen, on_face_cfg); y += MN_ROW_H + MN_GAP;
-    m->b_popup = mn_key(m, y, &m->l_popup, on_face_cfg); y += MN_ROW_H + MN_GAP;
-    m->b_face = mn_key(m, y, &m->l_face, on_cfg); y += MN_ROW_H + MN_GAP;
-    m->b_menu = mn_key(m, y, &m->l_menu, on_cfg); y += MN_ROW_H + MN_GAP;
-    mk_text(l, 12, y + 6, SCREEN_W - 24, FT_LOG, WHITE_INK, ALIGN_CENTER, "VOX RELAY FW  v0.21.0");
+    m->settings = m->key + m->nkeys;
+    for (int i=0; i<CFG_COUNT; i++) {
+        mn_key(m, y, 0);
+        y += MN_ROW_H + MN_GAP;
+    }
+    mk_text(l, 12, y + 6, SCREEN_W - 24, FT_LOG, WHITE_INK, ALIGN_CENTER, "VOX RELAY FW  v0.21.1");
     m->note = mk_text(l, 12, y + 30, SCREEN_W - 24, FT_LOG, WHITE_INK, ALIGN_CENTER, cfg->safe ? "SAFE MODE TRIPPED" : "");
     menu_colors(m); menu_labels(m);
     lv_obj_add_event_cb(scr, on_menu_screen, 0, m);

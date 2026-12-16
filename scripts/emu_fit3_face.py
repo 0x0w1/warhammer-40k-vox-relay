@@ -147,9 +147,12 @@ def main(argv):
         assert em.arg(0) == 0x30 and em.arg(2) == 36, "battery record read as key %#x, %d bytes" % (em.arg(0), em.arg(2))
         rec = bytearray(36); rec[0x14:0x18] = struct.pack("<f", state["battery"]); e.write(em.arg(1), bytes(rec)); return 0
     e.hook(0x2c0eaeec, battery_record)
-    state["hour"] = 21
-    def rtc(em): e.write(em.arg(0), b"".join(v.to_bytes(4, "little") for v in (0, 30, 15, state["hour"], 10, 12, 2026, 4, 0, 0, 0, 0))); return 0
-    e.hook(0x2c0cb8f4, rtc)                                                     # 2026-12-11 09:15:30
+    state.update(second=30, minute=15, hour=21, day=10, month=12, year=2026)
+    def rtc(em):
+        fields = (state[k] for k in ("second", "minute", "hour", "day", "month", "year"))
+        e.write(em.arg(0), struct.pack("<12I", 0, *fields, 4, 0, 0, 0, 0))
+        return 0
+    e.hook(0x2c0cb8f4, rtc)
     for a in (0x2c224d60, 0x2c224f2c): e.hook(a, lambda em: 0)                  # screen-off policy, keep-alive
     e.write(SYS_LANG, bytes([28]))                                              # Korean
 
@@ -509,6 +512,21 @@ def main(argv):
     reset_home()
     e.call(A["event_send"], date_label, 5, 0)
     check(navigation[-2:] == [(7, 0x4457)] * 2, "holding the date opens RITES")
+    # Change one field at a time, including date corrections with a frozen
+    # time of day. Keep these after the reference captures to preserve timing.
+    for field, value, expected in (
+        ("second", 59, ":59"), ("minute", 16, "21:16"), ("hour", 23, "23:16"),
+        ("day", 31, "Dec. 31. 2026"), ("month", 1, "Jan. 31. 2026"),
+        ("year", 2027, "Jan. 31. 2027"), ("second", 60, "--:--"),
+        ("second", 0, "23:16"),
+    ):
+        state[field] = value
+        run(2)
+        check(visible(by_text(expected)), f"RTC {field}={value} updates {expected}")
+    state.update(hour=0, minute=0, day=1, month=2)
+    run(2)
+    check(all(visible(by_text(t)) for t in ("00:00", ":00", "Feb. 1. 2027")),
+          "midnight updates the date and clock together")
     boot_word = 0x200fb4e4 + 0x10 * 0x30 + 0x14
     e.w32(boot_word, 0xd3a70001)
     e.call(target, *popup)

@@ -281,6 +281,34 @@ class Fonts(unittest.TestCase):
         self.assertEqual(open(self.gf.HG_BLOB, "rb").read(), blob, "run scripts/gen_fit3_fonts.py")
 
 
+class Fit3Blocks(unittest.TestCase):
+    def test_in_place(self):
+        from fit3_pack import pack_block
+        rnd = random.Random(42)
+        sample = bytes(rnd.randrange(256) for _ in range(4096))
+        for data in (b"", b"x", b"a"*260, b"abcd"*120, sample, sample+sample):
+            encoded, gap = pack_block(data)
+            buf = bytearray(gap) + encoded
+            start, end = gap, 0
+            while start < len(buf):
+                flag = buf[start]
+                start += 1
+                if flag < 128:
+                    length = flag + 1
+                    buf[end:end+length] = buf[start:start+length]
+                    start += length
+                else:
+                    distance = 1 + ((flag & 15) << 8) + buf[start]
+                    start += 1
+                    length = 3 + ((flag >> 4) & 7)
+                    self.assertLessEqual(distance, end)
+                    for j in range(end, end+length):
+                        buf[j] = buf[j-distance]
+                end += length
+                self.assertLessEqual(end, start)
+            self.assertEqual(buf[:end], data)
+
+
 class ImageTheme(unittest.TestCase):
     def test_theme_digit(self):
         self.assertEqual([fw.image_theme(n) for n in ("dw_b000.bin", "dw_n312.bin", "dw_h515.bin", "dw_p200.bin")], [0, 3, 5, 2])
@@ -439,7 +467,21 @@ class Wrap(unittest.TestCase):
 @unittest.skipUnless(HAVE_TK, "fit3-toolkit not found")
 class Loader(unittest.TestCase):
     def test_build(self):
-        blob, syms = fw.compile_loader(TK, tempfile.mkdtemp(prefix="dw_fw_test_"))
+        import hashlib
+        from pathlib import Path
+        with tempfile.TemporaryDirectory(prefix="dw_fw_test_") as work:
+            blob, syms = fw.compile_loader(TK, work)
+            views = (Path(work) / "dw_views.bin").read_bytes()
+        self.assertLessEqual(len(blob), 19700)
+        self.assertLess(len(blob) + len(views), 39400)
+        info = syms["DW_VIEWS"] - syms["home_create"]
+        length, count, app, system, packed, gap, digest = struct.unpack_from("<6I32s", blob, info)
+        self.assertEqual(packed, len(views))
+        self.assertEqual(digest, hashlib.sha256(views).digest())
+        self.assertEqual(app, syms["decorate_app"] - fw.VIEW_BASE)
+        self.assertEqual(system, syms["system_theme"] - fw.VIEW_BASE)
+        self.assertLess(max(app, system), length)
+        self.assertGreaterEqual(gap + packed, length + 2*count)
         self.assertLess(len(blob), 0xF3FC)
         self.assertLessEqual(len(blob), fw.LOADER_MAX)                          # its flash is also RAM initial values: within what a watch has installed
         self.assertEqual(syms["home_create"], 0x2c3a0524)                                    # first in the image

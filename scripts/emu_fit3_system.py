@@ -9,7 +9,7 @@ from functools import partial
 from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from emu_fit3_apps import pointer, children, Screen, INK, Lang, Rig, fwd
+from emu_fit3_apps import extract_image, pointer, children, Screen, INK, Lang, Rig, fwd
 import re
 
 
@@ -276,7 +276,9 @@ def exercise(image, lang, out, win, theme, stock=False):
         if win == 0x0E:
             e.stub(0x2C185972, 1)
             e.stub(0x2C184C30, 1)
-            e.stub(0x2C0EB00C)
+            # Suppress only AZA3's 42,004-byte training history buffer.
+            # The screen module must still use Screen's normal heap.
+            e.hook(0x2C0EB00C, lambda em: 0 if em.arg(0) == 42004 else s._malloc(em))
 
         def walk(em):
             e.write(em.arg(0), bytes(348))
@@ -777,13 +779,7 @@ def main(pkg, out):
     out.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as folder:
         image = Path(folder) / "main.bin"
-        (image.parent / "dw_ui.bin").write_bytes(
-            package.raw("/nand/system/image/dw_ui.bin")
-        )
-        (image.parent / "dw_hg.bin").write_bytes(
-            package.raw("/nand/system/image/dw_hg.bin")
-        )
-        image.write_bytes(package.raw(fwd.MAIN))
+        extract_image(package, image)
         entries = Path(__file__).resolve().parents[1] / "fit3/fw/signal.def"
         ids = re.findall(r"^(?:SIGNAL|STOCK)_WINDOW\(0x([0-9a-f]+),", entries.read_text(), re.M)
         for w in os.getenv("WINS", " ".join(ids)).split():

@@ -21,6 +21,8 @@ What it changes in the main image (every old byte is checked first; nothing is w
      the package must stay in the 10..40 MiB that fit3-toolkit f3_flash.py accepts
   4. the toolkit's two Bluetooth patches (unless --no-bluetooth-patches), the image CRC and every checksum of the package (fit3-toolkit fwd.py); the result is run through validate_fwd.py.
 The toolkit (https://github.com/yksen/fit3-toolkit) is used as a library: fwd.py, build_package.py (addresses, Bluetooth patches, b.w encoding) and ui.h. Addresses: R390XXU0AZA3 only."""
+import hashlib
+from pathlib import Path
 import argparse, os, re, struct, subprocess, sys, tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -199,6 +201,62 @@ def run(*a):
     return r.stdout
 
 
+VIEW_BASE = 0x40000000
+VIEW_PATH = "/nand/system/image/dw_views.bin"
+RESIDENT_MAX = 19700
+
+
+def link_views(work, obj, services):
+    """Keep every section reachable from a firmware hook resident. Link the
+    other sections twice, as in the toolkit F3X builder. Only whole image
+    pointers may change between links. Calls back to flash use ld veneers."""
+    work = Path(work)
+    ld = ["arm-none-eabi-ld", "--gc-sections", obj, *services]
+    layout = work / "resident.map"
+    run(*ld, "-T", LDS, "-Map", str(layout), "-o", str(work / "resident.elf"))
+    discarded = layout.read_text().split("Memory Configuration")[0]
+    sections = re.findall(r"^ (\.(?:text|rodata)\.[\w.]+)\s", discarded, re.M)
+    if not {".text.decorate_app", ".text.system_theme"} <= set(sections):
+        sys.exit("missing independent view entry sections in linker map")
+    script = Path(LDS).read_text().replace("SECTIONS {", """
+SECTIONS {
+  .views VIEW_BASE : { *(%s) . = ALIGN(4); } > VIEWS
+""" % " ".join(sections)).replace("MEMORY {", "MEMORY { VIEWS (rx) : ORIGIN = VIEW_BASE, LENGTH = 32K\n")
+    lds = work / "split.ld"
+    lds.write_text(script)
+
+    def link(base, stem):
+        elf = str(work / (stem+".elf"))
+        run(*ld, "--defsym=VIEW_BASE=%#x" % base, "-T", str(lds),
+            "-u", "decorate_app", "-u", "system_theme", "-o", elf)
+        def read(part):
+            path = work / (stem + part + ".bin")
+            run("arm-none-eabi-objcopy", "-j", part, "-O", "binary", elf, str(path))
+            return path.read_bytes()
+        return read(".text"), read(".views")
+
+    step = 0x10000000
+    flash, image = link(VIEW_BASE, "home")
+    other_flash, other = link(VIEW_BASE+step, "verify")
+    if flash != other_flash or len(image) != len(other) or len(image)%4:
+        sys.exit("views cannot move independently of the resident image")
+    offsets = []
+    for off in range(0,len(image),4):
+        value = u32(image,off)
+        if value == u32(other,off):
+            continue
+        if not VIEW_BASE <= value < VIEW_BASE+len(image) or u32(other,off) != value+step:
+            sys.exit("unexpected view relocation at %#x" % off)
+        offsets.append(off)
+    payload = image + struct.pack("<%dH" % len(offsets), *offsets)
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from fit3_pack import pack_block
+    packed, gap = pack_block(payload)
+    gap = (gap + 3) & ~3
+    (work / "dw_views.bin").write_bytes(packed)
+    return flash, len(image), len(offsets), len(packed), gap, hashlib.sha256(packed).digest()
+
+
 def compile_loader(tk, work):
     """fit3/fw/home.c -> (flat binary linked at the free flash, symbols)"""
     o, elf, out = (os.path.join(work, n) for n in ("home.o", "home.elf", "home.bin"))
@@ -218,15 +276,26 @@ def compile_loader(tk, work):
             if not 0x2c000000 <= addr < 0x2c3a0524:
                 sys.exit("unexpected AZA3 service " + sym)
             services.append("--defsym=%s=%#x" % (sym, addr | 1))
-    run("arm-none-eabi-ld", "--gc-sections", "-T", LDS, "-o", elf, o, *services)
+    flash, size, count, packed, gap, digest = link_views(work, o, services)
     und = run("arm-none-eabi-nm", "-u", elf).strip()
     if und: sys.exit("undefined symbols (libc/libgcc are not available): " + und.replace("\n", " "))
     for ln in run("arm-none-eabi-size", "-A", elf).splitlines():
         p = ln.split()
         if len(p) >= 2 and p[0].startswith((".data", ".bss", ".noinit")) and int(p[1]): sys.exit("the loader must not have %s (%s bytes): keep state in the heap" % (p[0], p[1]))
-    run("arm-none-eabi-objcopy", "-O", "binary", elf, out)
     syms = {l.split()[2]: int(l.split()[0], 16) & ~1 for l in run("arm-none-eabi-nm", elf).splitlines() if len(l.split()) == 3}
-    with open(out, "rb") as fh: blob = fh.read()
+    entries = [syms[name]-VIEW_BASE for name in ("decorate_app", "system_theme")]
+    if not all(0 <= offset < size for offset in entries):
+        sys.exit("view entry outside its image")
+    meta = struct.pack("<6I", size,count,*entries,packed,gap) + digest
+    pos = syms["DW_VIEWS"]-syms["home_create"]
+    if pos < 0 or flash[pos:pos+len(meta)] != bytes(len(meta)):
+        sys.exit("view manifest placeholder missing")
+    blob = flash[:pos]+meta+flash[pos+len(meta):]
+    if len(blob)>RESIDENT_MAX:
+        sys.exit("resident loader exceeds %d bytes (%d)" % (RESIDENT_MAX,len(blob)))
+    Path(out).write_bytes(blob)
+    print("views: %d code/data + %d relocation bytes, packed %d; resident + packed %d bytes, view RAM %d bytes" %
+          (size,2*count,packed,len(blob)+packed,((packed+72)&~63)+gap))
     need = ["DW_TRAMP"] + ["%s_%s" % (p, f) for _, p, _ in WINDOWS for f in FNS]
     miss = [n for n in need if n not in syms]
     if miss: sys.exit("the loader lacks " + ", ".join(miss))
@@ -510,6 +579,12 @@ def build(stock, out, tk, windows, bluetooth_patches, allow_ext, analyze, langua
     if fx:
         n, raw_bytes = add_fx(p, fx_themes)
         print("image files (CRT animations, helmets): %d in /nand/system/image (%d bytes on the watch), %d bytes of components now" % (n, raw_bytes, sum(len(z) for z in p.zips)))
+    # Upgrades from v0.21.0 already have empty language packs. Reclaim
+    # space in dw_ui.bin first, even when the animations are omitted.
+    views = Path(work, "dw_views.bin").read_bytes()
+    if len(views) + len(p.raw("/nand/system/image/dw_ui.bin")) > 237298:
+        sys.exit("UI tables do not free enough room for the views")
+    add_file(p, VIEW_PATH, views)
     try:
         growth, low, end, full_end = check_system_space(p, stock_pkg)
     except Refused as e:

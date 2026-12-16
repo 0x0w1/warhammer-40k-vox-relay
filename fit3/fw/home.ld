@@ -2,7 +2,7 @@
  * The hooks and the trampolines are kept even though nothing in this image calls them: the patched stock functions jump to them. */
 MEMORY { FLASH (rx) : ORIGIN = 0x2c3a0524, LENGTH = 0xF3FC }
 SECTIONS {
-  .text : { KEEP(*(.text.entry)) KEEP(*(.text.hook.*)) . = ALIGN(4); KEEP(*(.dw_tramp)) *(.text .text.*) *(.rodata .rodata.*) . = ALIGN(4); } > FLASH
+  .text : { KEEP(*(.text.entry)) KEEP(*(.text.hook.*)) . = ALIGN(4); KEEP(*(.dw_tramp)) KEEP(*(.view_info)) *(.text .text.*) *(.rodata .rodata.*) . = ALIGN(4); } > FLASH
   /DISCARD/ : { *(.ARM.exidx*) *(.ARM.extab*) *(.comment) *(.note*) *(.ARM.attributes) }
 }
 ASSERT(SIZEOF(.text) > 0, "empty loader")
