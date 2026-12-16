@@ -21,6 +21,29 @@ APPS = {28: "MEDIA", 34: "FIND PHONE", 74: "WEATHER", 29: "TIMER", 77: "STOPWATC
 INK = [0x74ff, 0xfbae, 0xedea, 0x6ed9, 0xd5b0, 0xc5f5]
 
 
+def pointer(s):
+    """Feed coordinates through AZA3's input timer and LVGL hit testing."""
+    e=s.e
+    drv=0x2013187c
+    e.call(0x2c2894c8,drv)
+    e.w32(drv,1)
+    e.w32(drv+4,0x2c26a2a5)
+    state=[0,0,0]
+    def read(em):
+        e.write(em.arg(1),struct.pack("<ii16xB",*state))
+        return 0
+    e.hook(0x2c26a2a4,read)
+    dev=e.call(0x2c2894e8,drv)
+    assert dev
+    e.hook(0x2c279240,lambda em:dev)
+    e.hook(0x2c279336,lambda em:e.read(dev+0x78,1)[0]>>4)
+    def touch(x,y,down=1):
+        state[:]=[x,y,down]
+        s.tick+=20
+        e.call(0x2c28a46c,max_insns=30000000)
+    return touch
+
+
 def exercise(image, lang, out, win, theme, stock=False):
     s = Screen(str(image), str(image.parent))
     s.seed_txt()
@@ -121,8 +144,11 @@ def exercise(image, lang, out, win, theme, stock=False):
 
     def labels():
         overlay = children(e,root)[-1]
+        items=children(e,overlay)
+        if win==74:
+            items=items+children(e,items[-1])
         return {e.cstr(e.call(A["label_get_text"],x)).encode("latin1").decode("utf-8","replace")
-                for x in children(e,overlay) if e.u32(x)==A["label_class"]}
+                for x in items if e.u32(x)==A["label_class"]}
 
     def picker():
         overlay = children(e, root)[-1]
@@ -401,6 +427,38 @@ def exercise(image, lang, out, win, theme, stock=False):
                 assert desc in labels(), (kind,labels())
             print("PASS weather conditions and night variants")
         if win==74:
+            def strip():
+                return children(e,children(e,root)[-1])[-1]
+            assert not e.u32(strip()+36)&0x10
+            weather[334]=12
+            for j in range(4,12):
+                struct.pack_into("<IBxh",weather,336+j*12,(22+j)*3600,4,10+j)
+            s.tick+=60000
+            s.settle(4)
+            rail=strip()
+            assert e.u32(rail+36)&0x12==0x12
+            assert e.read(e.u32(rail+8)+33,1)[0]&15==3
+            hours=children(e,rail)[::3]
+            assert len(hours)==12 and "21°" in labels()
+            touch=pointer(s)
+            for first,last in ((210,90),(90,210)):
+                for x in range(first,last,(last-first)//6):
+                    touch(x,330)
+                for _ in range(8):
+                    touch(last,330)
+                touch(last,330,0)
+                s.settle(20)
+                pos=e.call(0x2c27b6a6,rail)
+                assert pos==(116 if first>last else 0),pos
+                check_header(f"drag-{first}")
+            for x in (58,232,464,0):
+                e.call(0x2c27be34,rail,x,0)
+                s.settle(3)
+                check_header("scroll")
+                assert e.call(0x2c27b6a6,rail)==x, (x,e.call(0x2c27b6a6,rail),rail,strip(),s.tick)
+                assert e.u32(hours[x//58]+20)==11
+                assert e.u32(hours[x//58+3]+28)==242
+            print("PASS weather horizontal scroll, hour 1 through 12 and back")
             tap(6)
             assert e.u32(children(e,root)[-1]+36)&1
         if win==29:

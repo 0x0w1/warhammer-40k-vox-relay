@@ -9,7 +9,7 @@ from functools import partial
 from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from emu_fit3_apps import children, Screen, INK, Lang, Rig, fwd
+from emu_fit3_apps import pointer, children, Screen, INK, Lang, Rig, fwd
 import re
 
 
@@ -630,18 +630,63 @@ def exercise(image, lang, out, win, theme, stock=False):
                 s.settle(5)
         else:
             panel = children(e, root)[-1]
-            keys = children(e, panel)[3:]
-            assert len(keys) == 14
+            digits = children(e,panel)[3:9]
+            wheels = children(e,panel)[9:11]
+            buttons = children(e,panel)[11:]
+            assert len(wheels)==2 and len(buttons)==8
+            touch=pointer(s)
+            def move(col,y,down=1):
+                assert e.u32(wheels[col]+36)&0x2002 == 0x2002 and not writes
+                touch(79+98*col,y,down)
+                s.settle(1)
             def press(i):
-                assert e.u32(keys[i] + 36) & 2 and not writes
-                e.call(0x2C27D8FC, keys[i], 4, 0, max_insns=19000000)
-                s.settle(3)
+                if i<6:
+                    for down in (1,0):
+                        move(i//3,112+60*(i%3),down)
+                else:
+                    key=buttons[i-6]
+                    assert e.u32(key + 36) & 2 and not writes
+                    e.call(0x2C27D8FC,key,4,0,max_insns=19000000)
+                    s.settle(3)
+            def values():
+                return [int(e.cstr(e.call(0x2C28DF00,digits[i]))) for i in (1,4)]
+            initial=values()
+            for dy in (-60,60):
+                for i in range(5):
+                    touch(79,172+i*dy//4)
+                touch(79,172+dy,0)
+                assert values()==[(initial[0]+int(dy<0))%24,initial[1]],values()
+            for col,n in enumerate((24,60)):
+                mid=digits[1+3*col]
+                y=e.u32(mid+24)
+                for distance,steps in ((-22,0),(-99,2),(99,-2)):
+                    move(col,172)
+                    move(col,172+distance)
+                    assert e.u32(mid+24)==y+distance+60*steps
+                    # A full redraw must not erase stale fragments of moving digits.
+                    frame=bytes(s.fb)
+                    s.png(str(out / f"wheel-{theme}-{col}-{distance}.png"),1)
+                    e.call(0x2C2782A8,root)
+                    s.settle(1)
+                    assert bytes(s.fb)==frame,(theme,col,distance,"wheel residue")
+                    move(col,172+distance,0)
+                    expected_values=initial.copy()
+                    expected_values[col]=(initial[col]+max(steps,0))%n
+                    assert values()==expected_values and e.u32(mid+24)==y,values()
+            print("PASS alarm drag, snap, independent columns and no duplicate tap",flush=True)
             if theme==2:
                 press(2)
                 press(5)
                 for i in range(6,11):
                     press(i)
                 expected = [0,0,0]
+            elif theme==5:
+                for col,dy in enumerate((-65,61)):
+                    move(col,172)
+                    move(col,172+dy)
+                    move(col,172+dy,0)
+                press(12)
+                expected = [7, 29, 0x3F]
             elif theme==3:
                 for _ in range(7):
                     press(2)

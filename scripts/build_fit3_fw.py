@@ -202,8 +202,14 @@ def run(*a):
 def compile_loader(tk, work):
     """fit3/fw/home.c -> (flat binary linked at the free flash, symbols)"""
     o, elf, out = (os.path.join(work, n) for n in ("home.o", "home.elf", "home.bin"))
-    run("arm-none-eabi-gcc", "-mcpu=cortex-m4", "-mthumb", "-mfloat-abi=soft", "-Os", "-fno-caller-saves", "-fno-move-loop-invariants", "-fno-schedule-insns2", "-fno-ipa-sra", "-fno-reorder-blocks", "-Wall", "-Werror", "-ffreestanding", "-fno-builtin", "-fno-pic", "-fno-stack-protector",
-        "-fno-exceptions", "-fno-tree-loop-distribute-patterns", "-ffunction-sections", "-fdata-sections", "-I" + os.path.join(tk, "src", "watch"), "-c", SRC, "-o", o)
+    # Use the loader's direct Thumb calls in the toolkit's inline helpers too.
+    watch = os.path.join(tk, "src", "watch")
+    with open(os.path.join(watch, "ui.h")) as header:
+        lines = header.readlines()
+    with open(os.path.join(work, "ui.h"), "w") as header:
+        header.writelines(line for line in lines if not line.startswith("#define F("))
+    run("arm-none-eabi-gcc", "-mcpu=cortex-m4", "-mthumb", "-mfloat-abi=soft", "-Os", "-fno-if-conversion", "-fno-caller-saves", "-fno-move-loop-invariants", "-fno-schedule-insns2", "-fno-ipa-sra", "-fno-reorder-blocks", "-Wall", "-Werror", "-ffreestanding", "-fno-builtin", "-fno-pic", "-fno-stack-protector",
+        "-fno-exceptions", "-fno-tree-loop-distribute-patterns", "-ffunction-sections", "-fdata-sections", "-I" + work, "-I" + watch, "-c", SRC, "-o", o)
     # The low bit marks Thumb entry points. Refuse addresses outside the stock text.
     services = []
     for sym in run("arm-none-eabi-nm", "-u", o).split():

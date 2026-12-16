@@ -11,12 +11,12 @@
  * The window manager's protocol (queries, LCD events, records) is the one documented in fit3-toolkit docs/details.md section 2.
  *
  * Freestanding C: no libc, no libgcc, no .data/.bss. Per-boot state is one word in the RAM record of window 0x10 (zero in flash, unused by the stock firmware and by this build). */
-#include "ui.h"
 /* Link direct Thumb calls to fixed AZA3 services. */
-#undef F
 #define DW_FN2(i, addr, ret, args) ({ extern ret svc_##i args __asm__("aza3_" #addr); svc_##i; })
 #define DW_FN(i, addr, ret, args) DW_FN2(i, addr, ret, args)
 #define F(addr, ret, args) DW_FN(__COUNTER__, addr, ret, args)
+#include "ui.h"
+static void clear_padding(lv_obj_t *o) { set_pad_all(o,0); }
 #define PAIR(a,b) ((u16)(a)|((u32)(b)<<16))
 static lv_obj_t *packed_box(lv_obj_t *p,u32 xy,u32 wh,u32 style) {
     return mk_box(p,(short)xy,(int)xy>>16,(short)wh,(int)wh>>16,style>>16,(u16)style);
@@ -338,7 +338,7 @@ static lv_obj_t *menu_build(const Cfg *cfg) {
     m->rule = mk_box(scr, 10, 43, SCREEN_W - 20, 1, 0, C_BLACK);
     lv_obj_t *l = m->list = lv_obj_create(scr);
     lv_obj_set_size(l, SCREEN_W, SCREEN_H - MN_TOP - 14); lv_obj_set_pos(l, 0, MN_TOP);
-    set_bg_opa(l, 0); set_border_width(l, 0); set_radius(l, 0); set_pad_all(l, 0); lv_obj_set_scrollbar_mode(l, 0);
+    set_bg_opa(l, 0); set_border_width(l, 0); set_radius(l, 0); clear_padding(l); lv_obj_set_scrollbar_mode(l, 0);
     i32 y = 0; char b[TXT_MAX];
     static const u8 order[MN_ROWS] = {1,2,3,6,8,7,0,4,5,9,10,11};
     for (u32 k = 0; k < MN_ROWS; k++) {
@@ -357,7 +357,7 @@ static lv_obj_t *menu_build(const Cfg *cfg) {
     m->b_popup = mn_key(m, y, &m->l_popup, on_face_cfg); y += MN_ROW_H + MN_GAP;
     m->b_face = mn_key(m, y, &m->l_face, on_cfg); y += MN_ROW_H + MN_GAP;
     m->b_menu = mn_key(m, y, &m->l_menu, on_cfg); y += MN_ROW_H + MN_GAP;
-    mk_text(l, 12, y + 6, SCREEN_W - 24, FT_LOG, WHITE_INK, ALIGN_CENTER, "VOX RELAY FW  v0.19.0");
+    mk_text(l, 12, y + 6, SCREEN_W - 24, FT_LOG, WHITE_INK, ALIGN_CENTER, "VOX RELAY FW  v0.20.0");
     m->note = mk_text(l, 12, y + 30, SCREEN_W - 24, FT_LOG, WHITE_INK, ALIGN_CENTER, cfg->safe ? "SAFE MODE TRIPPED" : "");
     menu_colors(m); menu_labels(m);
     lv_obj_add_event_cb(scr, on_menu_screen, 0, m);

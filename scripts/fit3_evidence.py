@@ -102,6 +102,8 @@ def evidence(q, ids, sha):
     ):
         require("PASS " + case in passes, "watch regression missing: " + case)
     matrix(logs("apps") + logs("utilities"), APPS.values())
+    require(logs("apps").count("PASS weather horizontal scroll, hour 1 through 12 and back")==6,
+            "missing weather scroll checks")
     for win in APPS:
         with (q / f"trace/{win}.csv").open() as stream:
             rows = list(csv.DictReader(stream))
@@ -119,6 +121,7 @@ def evidence(q, ids, sha):
     matrix(system, [hex(int(w, 16)) for w in ids])
     for case, count in {
         "alarm save": 7,
+        "alarm drag, snap, independent columns and no duplicate tap": 6,
         "walking, rejected pause, pause, resume and pause again": 6,
         "call route": 6,
         "RESTART": 3,

@@ -16,6 +16,7 @@ Unofficial Warhammer 40,000 fan firmware for the Galaxy Fit3. It replaces the wa
 - Six helmet themes with time, steps, heart rate, stress and battery
 - Phone notifications typed out on a full-screen terminal, in English and Korean
 - The stock apps in matching colors; tap an app's title for the original screen
+- Swipe the hourly forecast left or right in Weather. Drag hours and minutes separately in Set Alarm, or tap the digits.
 
 ## Install
 

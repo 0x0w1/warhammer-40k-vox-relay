@@ -470,7 +470,7 @@ static int weather_art(AppSkin *a,int x,int y,u8 kind,int day,int small) {
             const char *const *table=(const char *const *)0x2c2f272c;
             lv_obj_t *o=lv_img_create(a->header);
             lv_img_set_src(o,table[kind*5+(small?3:1)+!day]);
-            F(0x2c277c80,void,(lv_obj_t *,u32,i32,i32))(o,9,x-128,y-201);
+            F(0x2c277c80,void,(lv_obj_t *,u32,i32,i32))(o,9,x-(small?116:128),y-(small?65:201));
             passive(o);
         }
         return -1;
@@ -478,6 +478,14 @@ static int weather_art(AppSkin *a,int x,int y,u8 kind,int day,int small) {
     id-=ART_BIG_CLOUD;
     art(a,x-(small?15:40),y-(small?15:40),(small?ART_MINI_CLOUD:ART_BIG_CLOUD)+id,a->ink);
     return id;
+}
+static void forecast_snap(lv_event_t *e) {
+    lv_obj_t *rail=lv_event_get_target(e);
+    int x=F(0x2c27b6a6,i32,(lv_obj_t *))(rail);
+    int last=(int)lv_event_get_user_data(e);
+    int target=x<0?0:x>last?last:((x+29)/58)*58;
+    /* The corrective scroll can itself deliver SCROLL_END. */
+    if(target!=x) F(0x2c27be34,void,(lv_obj_t *,i32,u32))(rail,target,0);
 }
 static void skin_weather(AppSkin *a,u8 *p) {
     /* Same record size, selection and read/release sequence as the stock city view. */
@@ -509,17 +517,28 @@ static void skin_weather(AppSkin *a,u8 *p) {
     temperature(put(t,"   L "),*(short *)(w+232));
     label(a,0,245,256,FONT_MENU,WHITE_INK,ALIGN_CENTER,b);
     box(a,12,270,232,1,a->dim);
+    /* Only the forecast scrolls. Time and temperature span a full column. */
+    lv_obj_t *page=a->header;
+    a->header=box(a,11,271,232,131,PAPER);
+    lv_obj_set_scrollbar_mode(a->header,0);
+    F(0x2c27b610,void,(lv_obj_t *,u32))(a->header,3); /* horizontal */
     int col=0;
-    for (int i=0;i<w[334] && i<12 && col<4;i++) {
+    for (int i=0;i<w[334] && i<12;i++) {
         u8 *hour=w+336+12*i;
         if (WORD(hour,0)<=WORD(w,224)) continue;
-        int x=40+58*col++;
+        int x=29+58*col++;
         local_hm(a,b,w,WORD(hour,0));
-        label(a,x-29,295,58,FONT_TINY,MUTED,ALIGN_CENTER,b);
-        weather_art(a,x,330,hour[4],hour[8],1);
+        label(a,x-29,24,58,FONT_TINY,MUTED,ALIGN_CENTER,b);
+        weather_art(a,x,59,hour[4],hour[8],1);
         temperature(b,*(short *)(hour+6));
-        label(a,x-29,366,58,FONT_TITLE,WHITE_INK,ALIGN_CENTER,b);
+        label(a,x-29,95,58,FONT_TITLE,WHITE_INK,ALIGN_CENTER,b);
     }
+    if(col>4) {
+        lv_obj_add_flag(a->header,FL_SCROLLABLE|FL_CLICKABLE);
+        lv_obj_clear_flag(a->header,1u<<6); /* Stop momentum before aligning a column. */
+        lv_obj_add_event_cb(a->header,forecast_snap,10,(void *)((col-4)*58));
+    }
+    a->header=page;
 }
 #include "utilities.h"
 static u32 page_state(AppSkin *a,u8 *p) {
@@ -559,7 +578,7 @@ __attribute__((noinline)) static void skin_page(AppSkin *a,u8 *p) {
     fill8(a->cache,0,sizeof a->cache);
     fill8(a->value,0,sizeof a->value);
     a->time[0]=0; a->progress=a->level=~0u;
-    if (a->app==APP_WEATHER) set_pad_all(r,0);
+    if (a->app==APP_WEATHER) clear_padding(r);
     /* AZA3 roots can scroll (further with the watch's own fonts than in the
        emulator), and a swipe or AZA3's own scrolling carried the timer skin
        and its preset grid up. Pin the root until the original view is shown. */

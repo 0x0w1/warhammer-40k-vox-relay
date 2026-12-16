@@ -15,6 +15,7 @@ typedef struct {
     lv_timer_t *timer;
     char time[6],text[6];
     u8 twelve,index;
+    int anchor, dragged;
     u16 accent;
     Hangul *ko;
 } StatusView;
@@ -230,7 +231,7 @@ static void native_layout(lv_obj_t *root,u32 kind,u16 ink) {
     SmoothFont *f=s->fonts;
     if(!font_load(f,FONT_STATUS) || !font_load(f+1,kind==PIN?FONT_PIN:FONT_SIGNAL)) return;
     if(kind==POWER) {
-        set_pad_all(p,0);
+        clear_padding(p);
         status_text(p,f,31,ink,"POWER");
         for(int j=0;j<2;j++) {
             int y=132+154*j;
@@ -506,26 +507,48 @@ static void decline_call(lv_event_t *e) {
 /* AZA3 time editor. Keep draft changes local until Save. Opening the
  * native editor via the title also preserves access to snooze and date. */
 #define ALARM_EDIT ((volatile u8 *)0x20114b24)
-static void edit_values(StatusView *s) {
-    for(int j=0;j<6;j++) {
-        int n=j<3?24:60;
+static void edit_values(StatusView *s,int column,int offset) {
+    int n=column?60:24;
+    for(int row=0;row<3;row++) {
         char t[4];
-        put2(t,(s->time[j/3]+n+j%3-1)%n);
-        lv_label_set_text(app_child(s->panel,3+j),t);
+        lv_obj_t *o=app_child(s->panel,3+column*3+row);
+        put2(t,(s->time[column]+n+row-1)%n);
+        lv_label_set_text(o,t);
+        int height=s->fonts[2+(row==1)].f.line_height;
+        lv_obj_set_pos(o,35+98*column,112+60*row-height/2+offset);
     }
 }
-static void edit_tap(lv_event_t *e) {
+static void edit_event(lv_event_t *e) {
     StatusView *s=lv_event_get_user_data(e);
     lv_obj_t *key=lv_event_get_target(e);
     u32 j=(u32)USER_DATA(key);
-    if(j<6) {
-        int n=j<3?24:60;
-        char *v=s->time+j/3;
-        *v=(*v+n+(j%3?1:-1))%n;
-        edit_values(s);
+    if(j<2) {
+        u32 code=lv_event_get_code(e);
+        int n=j?60:24, offset=0,step=0;
+        if(code==EV_PRESSED || code==2) { /* LV_EVENT_PRESSING */
+            i32 point[2];
+            F(0x2c279310,void,(lv_indev_t *,i32 *))(lv_indev_get_act(),point);
+            if(code==EV_PRESSED) {
+                s->anchor=point[1];
+                s->dragged=0;
+                return;
+            }
+            offset=point[1]-s->anchor;
+            if(!s->dragged && offset>-8 && offset<8) return;
+            s->dragged=1;
+            /* Keep the nearest value in the middle, including on reversal. */
+            step=(60*n+30-offset)/60-n;
+            s->anchor-=60*step;
+            offset+=60*step;
+        } else if(code==SHORT_TAP && !s->dragged) {
+            step=s->anchor<142?-1:1;
+        } else if(code!=EV_RELEASED && code!=EV_PRESS_LOST) return;
+        s->time[j]=(s->time[j]+n+step)%n;
+        edit_values(s,j,offset);
+        /* AZA3 can leave parts of the old digits outside the new label bounds. */
         F(0x2c2782a8,void,(lv_obj_t *))(s->panel);
-    } else if(j<13) {
-        u8 bit=1<<((j-5)%7);
+    } else if(j<9) {
+        u8 bit=1<<((j-1)%7);
         s->index^=bit;
         set_bg_color(key,s->index&bit?s->accent:0x10e5);
         set_text_color(app_child(key,0),s->index&bit?PAPER:MUTED);
@@ -571,23 +594,27 @@ static void edit_alarm(lv_obj_t *root,u16 ink) {
     quick_key(status_text(p,f,31,ink,"SET ALARM"),(u32)p);
     passive(mk_box(p,21,143,214,57,8,0x10e5));
     status_text(p,f+2,172,ink,":");
-    for(int i=0;i<14;i++) {
+    for(int i=0;i<6;i++)
+        passive(mk_text(p,0,0,88,&f[2+(i%3==1)].f,i%3==1?WHITE_INK:MUTED,ALIGN_CENTER,""));
+    for(int i=0;i<10;i++) {
         lv_obj_t *o;
-        if(i<6) {
-            int mid=i%3==1;
-            VFont *font=&f[2+mid].f;
-            o=mk_text(p,35+98*(i/3),112+60*(i%3)-font->line_height/2,88,font,mid?WHITE_INK:MUTED,ALIGN_CENTER,"");
+        if(i<2) {
+            edit_values(s,i,0);
+            /* A fixed hit area includes gaps and stays under the finger. */
+            o=mk_box(p,35+98*i,82,88,180,0,0);
+            set_bg_opa(o,0);
+            lv_obj_add_flag(o,FL_PRESS_LOCK);
+            lv_obj_clear_flag(o,1u<<15); /* Do not bubble wheel gestures to AZA3. */
         } else {
-            int save=i==13,on=save || s->index&(1<<((i-5)%7));
-            char ch[2]={"MTWTFSS"[i-6],0};
-            o=save?mk_box(p,15,334,226,48,8,ink):mk_box(p,15+33*(i-6),275,29,29,14,on?ink:0x10e5);
+            int save=i==9,on=save || s->index&(1<<((i-1)%7));
+            char ch[2]={"MTWTFSS"[i-2],0};
+            o=save?mk_box(p,15,334,226,48,8,ink):mk_box(p,15+33*(i-2),275,29,29,14,on?ink:0x10e5);
             passive(mk_text(o,0,save?13:5,save?226:29,&f[!save].f,on?PAPER:MUTED,ALIGN_CENTER,save?"SAVE":ch));
         }
         USER_DATA(o)=(void *)(u32)i;
         lv_obj_add_flag(o,FL_CLICKABLE);
-        lv_obj_add_event_cb(o,edit_tap,SHORT_TAP,s);
+        lv_obj_add_event_cb(o,edit_event,i<2?0:SHORT_TAP,s);
     }
-    edit_values(s);
 }
 /* AZA3 walking uses the same 348-byte snapshot for automatic and
  * manual sessions. Mirror the service state, never predict a pause. */
