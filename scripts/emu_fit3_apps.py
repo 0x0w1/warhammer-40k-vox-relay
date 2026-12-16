@@ -89,6 +89,20 @@ def exercise(image, lang, out, win, theme, stock=False):
         e.write(em.arg(0),bytes(record))
         return 1
     e.hook(0x2c0ff506,read_timer)
+    # Timers used before. AZA3 lists them (at most five) ahead of the presets.
+    recents = []
+    e.hook(0x2c173764, lambda em: len(recents))
+    e.hook(0x2c1737cc, lambda em: recents[em.arg(0)])
+    # AZA3 draws each preset as picture 1040, a 120 px round button that only
+    # the watch has. Stand in a magenta disc (the picture id in the literal pool
+    # of 0x2c175e54) so a stock picture showing through our cells is caught.
+    disc = b"".join(struct.pack("<HB", 0xf81f, 255) if (x-59.5)**2+(y-59.5)**2 < 3600 else bytes(3)
+                    for y in range(120) for x in range(120))
+    pixels, picture = e.alloc(len(disc), 0), e.alloc(16, 0)
+    e.write(pixels, disc)
+    e.write(picture, struct.pack("<III", 5|120<<10|120<<21, len(disc), pixels))
+    assert e.u32(0x2c1761b0) == 0x2c2f20b8
+    e.w32(0x2c1761b0, picture)
     save = struct.pack("<I4BI", 0x33465744, theme, theme % 2, 0, 0, 0)
     store = SimpleNamespace(e=e, files={"/user/dw_face.sav": save}, writes=[])
     for addr, fn in [(0x2c0c575c, Rig._fopen), (0x2c142dcc, Rig._fread), (0x2c142c24, Rig._fclose)]:
@@ -132,6 +146,7 @@ def exercise(image, lang, out, win, theme, stock=False):
                 x, y, right, bottom = struct.unpack("<4i", e.read(preset + 20, 16))
                 assert (x, y, right-x+1, bottom-y+1) == (8+122*(index%2), 68+54*(index//2), 114, 48)
                 assert bottom < 402
+            assert 0xf81f not in struct.unpack("<%dH" % (len(s.fb)//2), s.fb), (theme, stage, "stock button picture shows")
         if stage=="active":
             expected = {
                 28: {"Midnight Signal","Orbit Choir","01:48","03:45"},
@@ -195,6 +210,46 @@ def exercise(image, lang, out, win, theme, stock=False):
                     for item in added:
                         e.call(0x2c27b164, item)
                     s.settle(4)
+                    check_header("open")
+                    first = bytes(s.fb)
+                    # Open the picker again with recents. The first screen must
+                    # be the same, pixel for pixel, without a forced redraw: no
+                    # stock list behind it. The recents follow the presets.
+                    for used in ([90], [90,1500,3661,20,7200]):
+                        recents[:] = used
+                        e.call(0x2c27b164,root,max_insns=30000000)
+                        e.w32(0x200fb4e4 + win*48 + 16,0)
+                        root=open_app()
+                        s.show(root)
+                        s.png(str(out / f"{win}-{theme}-recents{len(used)}.png"),1)
+                        # Only the next row's top edge (y 392) may show below.
+                        assert bytes(s.fb)[:2*256*392]==first[:2*256*392],(theme,used,"recents overlap the presets")
+                        old, plist = children(e, root)[1:3]
+                        assert e.u32(old + 36) & 1 and len(children(e, old)) == 1
+                        items = children(e, plist)[1:]
+                        assert len(items) == 12 + len(used) and e.u32(plist + 36) & 0x10
+                        for index, item in enumerate(items):
+                            x, y, right, bottom = struct.unpack("<4i", e.read(item + 20, 16))
+                            assert (x, y, right-x+1, bottom-y+1) == (8+122*(index%2), 68+54*(index//2), 114, 48), (used, index, x, y, right, bottom)
+                        for item, seconds in zip(items[12:], used):
+                            text = children(e, item)
+                            assert len(text) == 1
+                            assert e.cstr(e.call(A["label_get_text"],text[0])) == "%02d:%02d:%02d" % (seconds//3600, seconds//60%60, seconds%60)
+                            box, line = (struct.unpack("<4i", e.read(o + 20, 16)) for o in (item, text[0]))
+                            assert box[0] < line[0] and line[2] < box[2] and box[1] < line[1] and line[3] < box[3], (box, line)
+                    e.call(0x2c27be64, plist, 400, 0)
+                    s.settle(2)
+                    s.png(str(out / f"{win}-{theme}-recents-scrolled.png"),1)
+                    assert bytes(s.fb) != first, "recents must be reachable by scrolling"
+                    # A recent starts its own duration through the stock callback.
+                    e.call(A["event_send"],items[13],7,0,max_insns=30000000)
+                    s.settle(4)
+                    assert e.u32(0x201151e8)==1500 and "PAUSE" in labels(),labels()
+                    recents.clear()
+                    e.call(0x2c27b164,root,max_insns=30000000)
+                    e.w32(0x200fb4e4 + win*48 + 16,0)
+                    root=open_app()
+                    s.show(root)
                     check_header("open")
                     first = bytes(s.fb)
                     # The top native control opens the three-wheel editor.
@@ -404,7 +459,7 @@ def check_routes(image):
     e.w32(0x200fb4e4+7*48+16,menu)
     rows = children(e,children(e,menu)[2])
     assert any(e.u32(o)==A["label_class"] and
-               e.cstr(e.call(A["label_get_text"],o))=="VOX RELAY  v0.18.4" for o in rows)
+               e.cstr(e.call(A["label_get_text"],o))=="VOX RELAY  v0.18.5" for o in rows)
     expected = dict(APPS)
     expected.update({144:"ALARM",8:"HEALTH",78:"CALENDAR",54:"SETTINGS",43:"WORLD CLOCK",
                      71:"CAMERA",140:"CALCULATOR"})

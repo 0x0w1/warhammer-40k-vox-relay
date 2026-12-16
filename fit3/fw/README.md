@@ -2,7 +2,17 @@
 
 순정 펌웨어를 패치해 **시계 화면과 앱 목록을 바꿉니다.** 부팅하면 헬멧을 선택하는 "이단심문관 문서" 스타일 시계 화면(`fit3/fw/face.c`)이 뜨고, 측면 키나 일정 시간 무입력 뒤 돌아오는 곳도 여기입니다. Hub 앱(`fit3/vox.c`, `.f3x`)과는 별개입니다.
 
-> **v0.18.4의 실기기 설치 및 센서값 대조는 확인 전입니다.** v0.18.x의 로더는 시계에 설치해 본 어떤 빌드보다 큽니다([로더 크기 한도](#로더-크기-한도)). 첫 설치 후 부팅과 기본 동작부터 확인하세요(순정 이미지 정적 분석, 패키지 빌드, toolkit 에뮬레이터에서 시계 화면·헬멧 회전·애니메이션·한글 알림·탭·12/24시간 전환까지 확인). 시계 화면은 부팅하자마자 뜨는 창이라, 여기서 죽으면 재부팅이 반복될 수 있습니다. 아래 [안전장치](#안전장치)를 읽고, 순정 패키지 `stock-aza3.bin`을 꼭 따로 보관하세요. 펌웨어 관련 위험은 [fit3-toolkit](https://github.com/yksen/fit3-toolkit)의 `docs/legal.md`와 같습니다.
+> **v0.18.5의 실기기 설치 및 센서값 대조는 확인 전입니다.** v0.18.x의 로더는 시계에 설치해 본 어떤 빌드보다 큽니다([로더 크기 한도](#로더-크기-한도)). 첫 설치 후 부팅과 기본 동작부터 확인하세요(순정 이미지 정적 분석, 패키지 빌드, toolkit 에뮬레이터에서 시계 화면·헬멧 회전·애니메이션·한글 알림·탭·12/24시간 전환까지 확인). 시계 화면은 부팅하자마자 뜨는 창이라, 여기서 죽으면 재부팅이 반복될 수 있습니다. 아래 [안전장치](#안전장치)를 읽고, 순정 패키지 `stock-aza3.bin`을 꼭 따로 보관하세요. 펌웨어 관련 위험은 [fit3-toolkit](https://github.com/yksen/fit3-toolkit)의 `docs/legal.md`와 같습니다.
+
+## v0.18.5 변경 사항
+
+타이머 첫 화면에서 순정 화면과 테마 화면이 겹쳐 그려지던 문제를 고쳤습니다. v0.18.1~v0.18.4의 수정은 이 증상의 원인이 아니었습니다. 원인은 두 가지이고, 둘 다 순정 코드를 디스어셈블해 찾은 뒤 v0.18.4에서 재현했습니다(실기기 확인 전).
+
+- **순정 버튼 그림:** 프리셋 칸은 순정이 원형 버튼 그림(1040번, 순정 표의 파일 크기로 계산하면 120×120)으로 만든 객체입니다. 테마는 칸 크기와 색만 바꾸고 그림을 그대로 둬서, 칸마다 순정 버튼 윗부분이 겹쳐 보였습니다. 이제 그림을 숨깁니다. 이 그림은 시계에만 있어 에뮬레이터 화면에는 나타나지 않았습니다.
+- **최근 타이머:** 타이머를 쓴 적이 있으면 순정은 프리셋 목록 앞에 최근 타이머 목록(최대 5개)을 만듭니다. 테마는 첫 번째 목록을 프리셋으로 보고 화면 전체로 늘려, 뒤에 남은 순정 프리셋 목록과 겹쳤습니다. 이제 최근 타이머를 프리셋 12개 아래의 같은 격자로 옮깁니다. 목록을 위로 밀면 보이고, 누르면 그 시간으로 바로 시작합니다.
+- **검사:** 순정 버튼 그림 자리에 자홍색 원을 넣어 한 픽셀도 보이지 않는지, 최근 타이머가 1개와 5개일 때 첫 화면이 없을 때와 픽셀까지 같은지, 최근 타이머로 시작되는지 여섯 테마에서 확인합니다. 두 겹침 검사는 v0.18.4 빌드에서 각각 실패합니다.
+- 배포 파일 이름이 `deathwatch-fw-<태그>`에서 `gallaxy-fit-3-vox-relay-<태그>`로 바뀌었습니다.
+- 로더는 39,400바이트로 `LOADER_MAX`(39,400바이트)를 모두 씁니다. 다음에 코드를 더하려면 다른 코드를 줄이거나 한도를 상의해야 합니다.
 
 ## v0.18.4 변경 사항
 
@@ -263,7 +273,7 @@ toolkit의 플래싱 도구(`f3_flash.py`)는 10 MiB~40 MiB 파일만 받습니�
 
 - `build_fit3_fw.py`는 결과가 10~40 MiB를 벗어나면 패키지를 만들지 않습니다(`--no-fx`로 그림을 빼면 이 때문에 멈춥니다).
 - 배포 스크립트는 여기에 더해 **12 MB 이하**인지 확인합니다(`DW_FW_MAX_BYTES`).
-- 로더(코드와 글꼴 표)는 39,368바이트입니다. 빈 플래시는 62,460바이트이고, 계획하지 않은 증가를 막으려고 39,400바이트(`LOADER_MAX`)를 넘으면 빌드가 거부합니다. v0.18.0에서 38,996바이트였던 한도를 올렸습니다([로더 크기 한도](#로더-크기-한도)).
+- 로더(코드와 글꼴 표)는 39,400바이트로, 한도를 모두 씁니다. 빈 플래시는 62,460바이트이고, 계획하지 않은 증가를 막으려고 39,400바이트(`LOADER_MAX`)를 넘으면 빌드가 거부합니다. v0.18.0에서 38,996바이트였던 한도를 올렸습니다([로더 크기 한도](#로더-크기-한도)).
 
 ## 언어 파일: 영어와 한국어만
 
@@ -311,7 +321,7 @@ toolkit `build_package.py`는 남은 창 함수를 `bx lr`로 지우는 방식�
 ```sh
 make fit3-fw-test                                             # 순정 패키지 없이: 로더 컴파일 + 패처 단위 테스트
 make fit3-fw STOCK=~/fit3/stock-aza3.bin FW_ARGS=--analyze    # 무엇을 패치할지, 검사 결과만 출력 (아무것도 쓰지 않음)
-make fit3-fw STOCK=~/fit3/stock-aza3.bin                      # → build/fit3/deathwatch-fw.bin
+make fit3-fw STOCK=~/fit3/stock-aza3.bin                      # → build/fit3/gallaxy-fit-3-vox-relay.bin
 # 시계 화면만 바꾸기:  FW_ARGS=--no-menu
 # 모든 언어 파일 넣기: FW_ARGS="--languages all"   (기본은 영어·한국어만)
 make fit3-fw-emu STOCK=~/fit3/stock-aza3.bin                  # toolkit 에뮬레이터에서 시계 화면을 그려 확인 → build/fit3/emu/*.png
@@ -332,15 +342,15 @@ make fit3-audit TAG="$TAG"                   # GitHub 게시 후 읽기 전용 �
 `scripts/release_fit3_fw.sh`가 하는 일:
 1. 작업 트리가 깨끗하고 `HEAD`에 `vX.Y.Z` 태그가 있는지, 순정 패키지의 SHA-256이 맞는지 확인합니다. 만든 패키지가 10 MiB~12 MB인지도 확인합니다.
 2. gcloud 토큰으로 Drive REST API를 curl로 직접 부르고, 토큰의 계정이 `DW_GDRIVE_ACCOUNT`와 같은지 먼저 확인합니다. 다른 Drive 클라이언트는 쓰지 않습니다. gcloud의 OAuth 앱은 분당 요청 한도를 여럿이 나눠 써서 가끔 403(한도 초과)이 오므로, 그때는 점점 길게 쉬었다가 다시 시도합니다.
-3. 글꼴 표 확인, 단위 테스트, 패키지 빌드(`validate_fwd.py` 포함)를 하고 `build/fit3/release/`에 `deathwatch-fw-<태그>.bin`, `.sha256`, `.build-info.json`을 만듭니다.
+3. 글꼴 표 확인, 단위 테스트, 패키지 빌드(`validate_fwd.py` 포함)를 하고 `build/fit3/release/`에 `gallaxy-fit-3-vox-relay-<태그>.bin`, `.sha256`, `.build-info.json`을 만듭니다.
 4. 정식 배포에서는 `scripts/qa_fit3_release.py`로 업로드할 파일을 검사합니다. 기존 파일을 재배포할 때도 버전과 커밋, SHA-256을 대조하고 검사를 다시 실행합니다. 검사 불일치와 누락이 있으면 업로드를 중단합니다.
-5. 내 드라이브의 `DeathWatch/<태그>` 폴더(`DW_GDRIVE_FOLDER`, 없으면 만듦)에 세 파일을 올리고, Drive가 돌려준 MD5와 올린 폴더가 맞는지 확인합니다. 같은 이름이 이미 있으면 내용이 같을 때만 그대로 둡니다.
+5. 내 드라이브의 `DeathWatch/<태그>` 폴더(`DW_GDRIVE_FOLDER`, 없으면 만듦)에 세 파일을 올리고, Drive가 돌려준 MD5와 올린 폴더가 맞는지 확인합니다. 같은 이름이 이미 있으면 내용이 같을 때만 그대로 둡니다. Drive 링크는 GitHub(릴리즈 노트, 문서)에 올리지 않습니다. v0.18.4까지의 파일 이름은 `deathwatch-fw-<태그>`였습니다.
 
 플래싱은 toolkit 절차(`docs/howto.md` 2절)를 그대로 따릅니다. 처음 플래싱하는 워치는 초기화해야 합니다.
 
 ```sh
 export F3_ADDR=AA:BB:CC:DD:EE:FF
-python3 -I ~/src/fit3-toolkit/src/device/f3_flash.py build/fit3/deathwatch-fw.bin --upload --verify --start-update
+python3 -I ~/src/fit3-toolkit/src/device/f3_flash.py build/fit3/gallaxy-fit-3-vox-relay.bin --upload --verify --start-update
 ```
 
 먼저 `--analyze` 출력을 확인하세요. `refused:`가 나오면 그 패치는 이 펌웨어에서 안전하다고 볼 수 없다는 뜻입니다.
@@ -367,17 +377,17 @@ v0.5.0부터 v0.8.2까지, 그리고 그 뒤 순정 패키지까지 시계에서
 빌드한 패키지에서 RITES 앱 12개의 연결과 중복 터치 방지, 열두 앱의 여섯 테마와 순정 모드, 미디어·폰 찾기 명령, 날씨 그림, 타이머와 스톱워치의 상태 전환을 검사합니다.
 
 ```sh
-~/src/fit3-toolkit/local/venv/bin/python -I scripts/emu_fit3_apps.py build/fit3/deathwatch-fw.bin build/fit3/v017/apps
+~/src/fit3-toolkit/local/venv/bin/python -I scripts/emu_fit3_apps.py build/fit3/gallaxy-fit-3-vox-relay.bin build/fit3/v017/apps
 python3 scripts/review_fit3_apps.py build/fit3/v017/face build/fit3/v017/apps build/fit3/rites-review.png
-~/src/fit3-toolkit/local/venv/bin/python -I scripts/emu_fit3_utilities.py build/fit3/deathwatch-fw.bin build/fit3/v017/extra
+~/src/fit3-toolkit/local/venv/bin/python -I scripts/emu_fit3_utilities.py build/fit3/gallaxy-fit-3-vox-relay.bin build/fit3/v017/extra
 python3 scripts/review_fit3_utilities.py build/fit3/v017/extra build/fit3/v017 --themes
 PYTHON_FIT3=~/src/fit3-toolkit/local/venv/bin/python
-"$PYTHON_FIT3" -I scripts/trace_fit3_entry.py build/fit3/deathwatch-fw.bin build/fit3/v017/trace
-THEMES="0 1 2 3 4 5 stock" "$PYTHON_FIT3" -I scripts/emu_fit3_system.py build/fit3/deathwatch-fw.bin build/fit3/v017/system
-"$PYTHON_FIT3" -I scripts/review_fit3_signal.py ~/src/fit3-stock/stock-aza3.bin build/fit3/deathwatch-fw.bin build/fit3/v017/system
+"$PYTHON_FIT3" -I scripts/trace_fit3_entry.py build/fit3/gallaxy-fit-3-vox-relay.bin build/fit3/v017/trace
+THEMES="0 1 2 3 4 5 stock" "$PYTHON_FIT3" -I scripts/emu_fit3_system.py build/fit3/gallaxy-fit-3-vox-relay.bin build/fit3/v017/system
+"$PYTHON_FIT3" -I scripts/review_fit3_signal.py ~/src/fit3-stock/stock-aza3.bin build/fit3/gallaxy-fit-3-vox-relay.bin build/fit3/v017/system
 cp build/fit3/v017/apps/77-0-history.png build/fit3/v017/system/
 python3 scripts/compare_fit3_signal.py build/fit3/v017/system
-python3 scripts/report_fit3_review.py build/fit3/v017 build/fit3/deathwatch-fw.bin
+python3 scripts/report_fit3_review.py build/fit3/v017 build/fit3/gallaxy-fit-3-vox-relay.bin
 ```
 
 빈 본문이나 배치 불일치가 있으면 검사 도구는 결과를 저장한 뒤 실패를 반환합니다. `review.html`은 시안과 실행 화면을 원본 크기로 나란히 표시합니다. `BAT_FRAME=1` 또는 `PULSE_FRAME=1`로 첫 화면이 뜬 뒤 순정 수치 칸을 변경할 수 있습니다. `SYNC_BUFFERS=1`은 부분 갱신 시 두 버퍼를 동기화하는 진단용 옵션입니다. 이 옵션에서만 통과하는 결과는 배포 근거로 쓰지 않습니다.

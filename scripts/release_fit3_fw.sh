@@ -15,7 +15,7 @@
 #
 # A release package must be 10 MiB (what fit3-toolkit f3_flash.py accepts) .. 12 MB (DW_FW_MAX_BYTES).
 # Drive layout: DeathWatch/<tag> in My Drive (DW_GDRIVE_FOLDER), made on first use, with
-#   deathwatch-fw-<tag>.bin, its .sha256 and deathwatch-fw-<tag>.build-info.json.
+#   gallaxy-fit-3-vox-relay-<tag>.bin, its .sha256 and gallaxy-fit-3-vox-relay-<tag>.build-info.json.
 # Needs: arm-none-eabi-gcc, the fit3-toolkit checkout (FIT3_TOOLKIT), python3 with Pillow and numpy, and gcloud signed in to the
 # project account with Drive access (the upload uses the Drive REST API with curl, not any other client):
 #   gcloud auth login <account> --enable-gdrive-access
@@ -64,7 +64,7 @@ case "$variant" in
   test2) build_args=(--languages all --fx-themes 0); bt=True; langs="all"; images="theme 0"; size_max=$((40 << 20)) ;;
   *) fail "unknown --variant $variant (test1, test2)" ;;
 esac
-name="deathwatch-fw-$tag$dirty${variant:+-$variant}"
+name="gallaxy-fit-3-vox-relay-$tag$dirty${variant:+-$variant}"
 out="$repo/build/fit3/release"
 folder_path="$folder_root/$tag"
 

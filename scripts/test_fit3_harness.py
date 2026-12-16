@@ -11,7 +11,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import fit3_harness as h
 import fit3_evidence as e
-from fit3_audit import verify
+from fit3_audit import package_name, verify
 
 
 class Harness(unittest.TestCase):
@@ -144,7 +144,7 @@ class Harness(unittest.TestCase):
                 if len(steps) == 1:
                     folder = cwd / "build/fit3/release"
                     folder.mkdir(parents=True)
-                    pkg = folder / f"deathwatch-fw-{tag}.bin"
+                    pkg = folder / f"{package_name(tag)}.bin"
                     pkg.write_bytes(b"candidate")
                     pkg.with_suffix(".build-info.json").write_text('{"built_at":"now"}')
                 else:
@@ -172,8 +172,9 @@ class Harness(unittest.TestCase):
 
     def test_release_integrity(self):
         sha = "f" * 64
-        tag = "v0.17.0"
-        name = f"deathwatch-fw-{tag}.bin"
+        self.assertEqual(package_name("v0.18.4"), "deathwatch-fw-v0.18.4")
+        tag = "v0.18.5"
+        name = "gallaxy-fit-3-vox-relay-v0.18.5.bin"
         meta = dict(
             version=tag,
             commit="abc",
@@ -193,7 +194,7 @@ class Harness(unittest.TestCase):
             isDraft=False,
             isPrerelease=False,
             assets=[],
-            body="https://drive.google.com/file/d/bin/view " + sha,
+            body="SHA-256 " + sha,
         )
 
         def run(m=meta, r=release, c=sha + "  " + name):
@@ -213,7 +214,9 @@ class Harness(unittest.TestCase):
         with self.assertRaises(ValueError):
             run(c="wrong")
         with self.assertRaises(ValueError):
-            run(r=dict(release, body=sha))
+            run(r=dict(release, body="no hash"))
+        with self.assertRaises(ValueError):
+            run(r=dict(release, body=sha + " drive.google.com/x"))
 
 
 if __name__ == "__main__":

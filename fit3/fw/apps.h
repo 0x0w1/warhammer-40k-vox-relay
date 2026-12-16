@@ -184,31 +184,41 @@ static void presets(AppSkin *a) {
     lv_obj_t *r=a->root;
     if (!is_widget(r,1,OBJ_CLASS)) return;
     lv_obj_t *list=app_child(r,1);
+    /* Once a timer was used AZA3 puts a list of up to five recents before the
+       presets. Taking it for the presets drew our grid over the stock page.
+       Append its cards to the preset grid instead (scroll down past twelve). */
+    if (is_widget(r,2,OBJ_CLASS)) {
+        lv_obj_t *recents=list;
+        list=app_child(r,2);
+        show(recents,0);
+        while (app_count(recents)>1) /* lv_obj_set_parent; child 0 is the heading */
+            F(0x2c27b238,void,(lv_obj_t *,lv_obj_t *))(app_child(recents,1),list);
+    }
     u32 n=app_count(list);
-    /* Any number of presets: AZA3 lists the timers the user added, and may
-       fill the list after the skin is built. app_refresh calls this again;
-       done while the last preset keeps our style y (layout lags coords). */
-    if (!is_widget(list,0,LABEL_CLASS) || n<2 ||
-        SIGNAL_PROP(app_child(list,n-1),8)==24+54*((n-2)/2)) return;
+    /* AZA3 may fill the list after the skin is built. app_refresh calls this
+       again; done while the last entry keeps our style y (layout lags coords). */
+    if (!is_widget(list,0,LABEL_CLASS) ||
+        SIGNAL_PROP(app_child(list,n-1),8)==54*(n/2)-30) return;
     app_align(list,0,44);
     lv_obj_set_size(list,256,354);
-    lv_obj_scroll_to_y(list,0,0);
     set_text_color(app_child(list,0),a->ink);
     for (u32 i=1;i<n;i++) {
         lv_obj_t *item=app_child(list,i);
         app_align(item,8+122*((i-1)%2),24+54*((i-1)/2));
+        F(0x2c27d4ba,void,(lv_obj_t *,i32,u32))(item,0,0); /* min height: 60 on a recent */
         lv_obj_set_size(item,114,48);
+        /* A preset is AZA3's 120 px round button picture: draw only our cell. */
+        F(0x2c27d600,void,(lv_obj_t *,i32,u32))(item,0,0);
         app_button(item,a);
-        for (int j=0;j<2;j++) if (is_widget(item,j,LABEL_CLASS)) {
-            lv_obj_t *label=app_child(item,j);
-            app_align(label,0,j?24:4);
+        lv_obj_t *label; /* number and unit, or a recent's HH:MM:SS */
+        for (int j=0;(label=app_child(item,j));j++) {
+            if (i<13) app_align(label,0,j?24:4); /* AZA3 centres a recent's */
             lv_obj_set_width(label,112);
             set_text_align(label,ALIGN_CENTER);
             set_text_color(label,j?a->ink:WHITE_INK);
         }
     }
-    /* More than twelve presets run past the screen: let the list scroll. */
-    if (n>13) lv_obj_add_flag(list,FL_SCROLLABLE);
+    lv_obj_add_flag(list,FL_SCROLLABLE); /* moves only past twelve entries */
 }
 static void skin_find(AppSkin *a,u8 *p) {
     int ringing=p[13]==1;
@@ -298,7 +308,7 @@ static void wheel_changed(lv_event_t *e) {
     F(0x2c2782a8,void,(lv_obj_t *))(lv_event_get_user_data(e));
 }
 static void timer_editor(AppSkin *a,lv_obj_t *r) {
-    if(!is_widget(r,9,OBJ_CLASS) || !is_widget(r,0,LABEL_CLASS)) return;
+    if(!is_widget(r,9,OBJ_CLASS)) return; /* with the three wheels and units: AZA3's editor */
     for(int j=1;j<=3;j++)
         if(!is_widget(r,j,0x2c388b1c) || !is_widget(r,j+3,LABEL_CLASS)) return;
     lv_obj_t *title=app_child(r,0);
@@ -562,22 +572,20 @@ static void skin_page(AppSkin *a,u8 *p) {
         (a->app==APP_MEDIA && p[656]) ||
         (a->app==APP_TIMER && !is_widget(r,2,ARC_CLASS) &&
          !(is_widget(r,1,OBJ_CLASS) && is_widget(app_child(r,1),0,LABEL_CLASS)))) {
-        if(a->app==APP_TIMER && !a->timer_skin) {
-            system_theme((u32)r,EDIT);
+        /* The timer editor keeps its pinned root: timer_editor placed it.
+           Native volume, camera and other secondary pages own the screen. */
+        if(a->app==APP_TIMER) {
+            if(!a->timer_skin) system_theme((u32)r,EDIT);
             a->timer_skin=1;
-        }
-        if(a->app==APP_TIMER) timer_editor(a,r);
-        /* Native volume, camera and other secondary pages own the full screen.
-           The timer editor keeps its pinned root: timer_editor placed it. */
-        if(a->root_scroll && a->app!=APP_TIMER) lv_obj_add_flag(r,FL_SCROLLABLE);
-        a->header=0; a->clock=0; a->building=0; return;
+            timer_editor(a,r);
+        } else if(a->root_scroll) lv_obj_add_flag(r,FL_SCROLLABLE);
+    bare:
+        a->header=a->clock=0; a->building=0; return;
     }
     int picker=(a->app==APP_TIMER && !is_widget(r,2,ARC_CLASS)) ||
                (a->app==APP_STOPWATCH && STOP_DATA[8]==0);
     /* Do not read the 29 KB dial atlas while opening the timer picker. */
-    if (a->app==APP_TIMER && !picker && !font_load(&a->fonts[FONT_ART],FONT_ART)) {
-        a->header=0; a->clock=0; a->building=0; return;
-    }
+    if (a->app==APP_TIMER && !picker && !font_load(&a->fonts[FONT_ART],FONT_ART)) goto bare;
     /* After a reset AZA3 may rebuild its start control a pass later. Keep the
        READY skin over it meanwhile instead of showing the stock page. */
     /* AZA3 Settings has 14 px of top padding. Preserve it for native mode. */

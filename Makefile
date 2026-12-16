@@ -33,7 +33,7 @@ fit3-fw-test: ## 핏3 펌웨어 로더 컴파일 + 패처 테스트 (순정 패�
 	python3 -I scripts/test_qa_fit3_release.py
 	python3 -I scripts/test_fit3_harness.py
 
-FW_OUT ?= build/fit3/deathwatch-fw.bin
+FW_OUT ?= build/fit3/gallaxy-fit-3-vox-relay.bin
 fit3-fw:    ## 핏3 펌웨어 패키지: 시계 화면·앱 목록을 Death Watch로 교체. make fit3-fw STOCK=stock-aza3.bin [FW_ARGS="--analyze --languages all"] (기본: 영어·한국어 언어 파일만)
 	@test -n "$(STOCK)" || { echo "STOCK=<순정 R390XXU0AZA3 패키지> 를 지정하세요"; exit 1; }
 	FIT3_TOOLKIT=$(FIT3_TOOLKIT) python3 -I scripts/build_fit3_fw.py "$(STOCK)" "$(FW_OUT)" $(FW_ARGS)

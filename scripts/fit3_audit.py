@@ -9,13 +9,18 @@ from fit3_evidence import require
 from qa_fit3_release import STOCK_SHA
 
 
+def package_name(tag):
+    """Release file name without its suffix. Tags up to v0.18.4 keep the old one."""
+    old = tuple(map(int, tag[1:].split("."))) <= (0, 18, 4)
+    return ("deathwatch-fw-" if old else "gallaxy-fit-3-vox-relay-") + tag
+
+
 def read(*args):
     return subprocess.check_output(args, text=True).strip()
 
 
 def verify(tag, commit, release, files, metadata, checksum):
-    name = f"deathwatch-fw-{tag}"
-    package = name + ".bin"
+    package = package_name(tag) + ".bin"
     require(
         release["tagName"] == tag
         and not release["isDraft"]
@@ -26,9 +31,11 @@ def verify(tag, commit, release, files, metadata, checksum):
         not any(f["name"].endswith(".bin") for f in release["assets"]),
         "firmware must be Drive-only",
     )
-    linked = re.findall(r"https://drive.google.com/file/d/([\w-]+)", release["body"])
+    require(
+        not re.search(r"(drive|docs)\.google\.com|googleusercontent", release["body"]),
+        "Drive link in public release notes",
+    )
     data = files[package]
-    require(data["id"] in linked, "wrong Drive link in release")
     sha = data["sha256Checksum"]
     require(
         re.fullmatch("[a-f0-9]{64}", sha) and sha in release["body"],
@@ -39,7 +46,7 @@ def verify(tag, commit, release, files, metadata, checksum):
 
 
 def verify_metadata(tag, commit, sha, size, metadata, checksum):
-    package = f"deathwatch-fw-{tag}.bin"
+    package = package_name(tag) + ".bin"
     require(10 << 20 <= size <= 12000000, "invalid production size")
     require(checksum.split() == [sha, package], "checksum file mismatch")
     expected = dict(
@@ -121,7 +128,7 @@ def audit(tag):
             f"not a folder: {folder}",
         )
         parent = item["id"]
-    base = f"deathwatch-fw-{tag}"
+    base = package_name(tag)
     files = {
         base + suffix: child(parent, base + suffix)
         for suffix in (".bin", ".bin.sha256", ".build-info.json")

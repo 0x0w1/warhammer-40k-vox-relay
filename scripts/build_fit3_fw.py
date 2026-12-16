@@ -4,7 +4,7 @@
 
     FIT3_TOOLKIT=~/src/fit3-toolkit scripts/build_fit3_fw.py --loader-only                     # compile the loader only (no stock package needed)
     FIT3_TOOLKIT=... scripts/build_fit3_fw.py stock-aza3.bin --analyze                          # what would be patched, and every check, without writing anything
-    FIT3_TOOLKIT=... scripts/build_fit3_fw.py stock-aza3.bin build/fit3/deathwatch-fw.bin       # the package (then flash it with the toolkit's f3_flash.py)
+    FIT3_TOOLKIT=... scripts/build_fit3_fw.py stock-aza3.bin build/fit3/gallaxy-fit-3-vox-relay.bin       # the package (then flash it with the toolkit's f3_flash.py)
 
 Options: --no-fx (leave out the image files of scripts/gen_fit3_fx.py and scripts/gen_fit3_helmet.py, about 7.3 MB of the package), --no-menu (keep the stock app list), --languages en,ko (the default: keep only these language packs, about 14 MB of the 18 MB package are the other 64; `all` keeps
 every pack; a missing pack makes the watch fall back to English), --no-bluetooth-patches (the final package: nobody in range can connect, and you cannot flash again from a PC without a reset),

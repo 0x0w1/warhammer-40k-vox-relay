@@ -13,6 +13,7 @@ import shutil
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
+from fit3_audit import package_name  # noqa: E402
 from fit3_evidence import digest, evidence, references, require  # noqa: E402
 from qa_fit3_release import STOCK_SHA, TK, EMU, check  # noqa: E402
 
@@ -191,7 +192,7 @@ def ship(tag, q, stock):
             make = ["make", "fit3-fw-release", f"STOCK={stock}"]
             command(*make, "REL_ARGS=--build-only", cwd=tree)
             folder = tree / "build/fit3/release"
-            pkg = folder / f"deathwatch-fw-{tag}.bin"
+            pkg = folder / f"{package_name(tag)}.bin"
             require(digest(pkg) == sha, "tag rebuilt a different binary")
             # Retain the exact candidate for recovery, including build timestamp.
             keep = ROOT / "build/fit3/ship" / tag
@@ -255,7 +256,7 @@ def main():
 
         pkg = args.package
         sha = digest(pkg)
-        require(pkg.name == f"deathwatch-fw-{args.tag}.bin", "wrong package name")
+        require(pkg.name == f"{package_name(args.tag)}.bin", "wrong package name")
         verify_metadata(
             args.tag,
             output("git", "rev-parse", "HEAD"),
