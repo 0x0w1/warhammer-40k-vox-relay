@@ -319,7 +319,9 @@ static void on_menu_key(lv_event_t *e) {
         if (m->busy) return;
         m->busy = 1;
         motor_once(1, 1);
-        wm_open(2, m->win[i], 0, 0xf);
+        int win=m->win[i];
+        if (win==0x47 && vox_title(PLAYER_TITLE) && PLAYER_TITLE[-24]==3) win=0x1c;
+        wm_open(2, win, 0, 0xf);
         return;
     }
     unsigned setting = i - m->nrow;
@@ -388,7 +390,7 @@ static lv_obj_t *menu_build(const Cfg *cfg) {
         mn_key(m, y, 0);
         y += MN_ROW_H + MN_GAP;
     }
-    mk_text(l, 12, y + 6, SCREEN_W - 24, FT_LOG, WHITE_INK, ALIGN_CENTER, "VOX RELAY FW  v0.22.0");
+    mk_text(l, 12, y + 6, SCREEN_W - 24, FT_LOG, WHITE_INK, ALIGN_CENTER, "VOX RELAY FW  v0.23.0");
     m->note = mk_text(l, 12, y + 30, SCREEN_W - 24, FT_LOG, WHITE_INK, ALIGN_CENTER, cfg->safe ? "SAFE MODE TRIPPED" : "");
     menu_colors(m); menu_labels(m);
     lv_obj_add_event_cb(scr, on_menu_screen, 0, m);

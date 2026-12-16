@@ -481,6 +481,12 @@ class Wrap(unittest.TestCase):
 
 @unittest.skipUnless(HAVE_TK, "fit3-toolkit not found")
 class Loader(unittest.TestCase):
+    def test_view_branches(self):
+        words = h16(0xf000, 0xf802, 0xf000, 0xf800, 0xf7ff, 0xffff, 0xf000)
+        filtered = fw.view_branches(words, 1)
+        self.assertEqual(filtered, h16(0xf000, 0xf802, 0xf000, 0xf802, 0xf000, 0xf803, 0xf000))
+        self.assertEqual(fw.view_branches(filtered, -1), words)
+
     def test_build(self):
         import hashlib
         from pathlib import Path

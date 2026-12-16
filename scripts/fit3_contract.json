@@ -9,7 +9,8 @@
     "signal-alerts.png": "16efcbd87fe0fdd32979cfadb6dc32524a9436da607c00b8c9555bad1fa504c3",
     "signal-alerts-reply.png": "1bc2746c5c7b565051e3b065dd12c26dd56da1249399458a963d6d788d6beeee",
     "signal-settings.png": "aaadad9c32ac0ad029ceeea469da5b5e32723c508fc72bdb8b7225ca76a59152",
-    "approved-022.png": "b87f4ff7c27c546503bc8752ddbc61f6540ec50d24e93c005991bbff76517f5a"
+    "approved-022.png": "b87f4ff7c27c546503bc8752ddbc61f6540ec50d24e93c005991bbff76517f5a",
+    "approved-023.png": "59a3d312956b6db29855832a1314c493f972b1b3ac2aae0df6a806bb4e253912"
   },
   "minimum_layout": {
     "RITES": 0.9,
@@ -43,6 +44,9 @@
     "Power": 0.9,
     "PIN": 0.9,
     "Agenda": 0.9,
-    "Empty day": 0.9
+    "Empty day": 0.9,
+    "VOX photo": 0.8,
+    "VOX recording": 0.8,
+    "VOX prompt": 0.8
   }
 }

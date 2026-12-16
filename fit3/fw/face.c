@@ -342,12 +342,12 @@ typedef struct {
 } Face;
 
 /* ---- small helpers ---- */
-static void txt(lv_obj_t *lab, char *cache, u32 cap, const char *t) {          /* set a label only when its text changes */
+static int txt(lv_obj_t *lab, char *cache, u32 cap, const char *t) {          /* set a label only when its text changes */
     u32 i = 0;
     while (i < cap - 1 && t[i] && cache[i] == t[i]) i++;
-    if (cache[i] == t[i]) return;
+    if (cache[i] == t[i]) return 0;
     for (i = 0; i < cap - 1 && t[i]; i++) cache[i] = t[i];
-    cache[i] = 0; lv_label_set_text(lab, cache);
+    cache[i] = 0; lv_label_set_text(lab, cache); return 1;
 }
 #define TXT(lab, cache, t) txt(lab, cache, sizeof cache, t)
 static void show(lv_obj_t *o, int on) { if (on) lv_obj_clear_flag(o, FL_HIDDEN); else lv_obj_add_flag(o, FL_HIDDEN); }

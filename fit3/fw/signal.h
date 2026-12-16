@@ -91,12 +91,15 @@ static void status_refresh(lv_timer_t *t) {
 static void status_mask(lv_obj_t *,SmoothFont *,int,int,int,u16);
 static void shortcut(lv_event_t *e) {
     u32 id=(u32)lv_event_get_user_data(e);
+    /* Date/snooze and workout end only exist on the native detail.
+       Require a deliberate hold on those headings. */
+    if(!stationary(e,id>255 && (u32)lv_event_get_target(e)!=id?EV_LONG_PRESSED:SHORT_TAP)) return;
     if(id>255) show((lv_obj_t *)id,0);
     else wm_open(2,id,id==58,0);
 }
 static void quick_key(lv_obj_t *o,u32 id) {
     lv_obj_add_flag(o,FL_CLICKABLE);
-    lv_obj_add_event_cb(o,shortcut,SHORT_TAP,(void *)id);
+    lv_obj_add_event_cb(o,shortcut,0,(void *)id);
 }
 /* Use Display's ten brightness levels and native auto-brightness handling
  * (AZA3 0x2c1bb510). Sync the final level once, as in 0x2c1bb41c. */
@@ -127,7 +130,7 @@ static void quick_page(StatusView *s,lv_obj_t *p,u16 ink) {
     SmoothFont *f=s->fonts;
     u16 tile=shade(ink,42);
     lv_obj_add_flag(p,FL_CLICKABLE);
-    quick_key(status_text(p,f+1,31,ink,"QUICK PANEL"),(u32)p);
+    status_text(p,f+1,31,ink,"QUICK PANEL");
     s->clock=mk_text(p,17,70,130,&f[2].f,WHITE_INK,ALIGN_LEFT,"");
     s->value=mk_text(p,147,72,92,&f[1].f,WHITE_INK,ALIGN_RIGHT,"");
     for(int i=0;i<6;i++) {

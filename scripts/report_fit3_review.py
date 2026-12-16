@@ -17,10 +17,13 @@ from review_fit3_utilities import foreground, layout_score
 
 MEDIA = Path(__file__).resolve().parents[1] / "fit3/fw/media"
 NOTES = {
+    "VOX photo": "휴대폰의 미디어 제목을 시험 입력으로 사용합니다. 버튼 세 개를 눌러 각 키의 누름과 해제 신호를 대조합니다.",
+    "VOX recording": "녹화 상태로 바꾼 뒤 다른 화면이 섞이지 않는지 확인합니다. 실제 블루투스 연결은 별도 확인이 필요합니다.",
+    "VOX prompt": "삼성 카메라 대기 화면에서 화살표를 누르면 앱 연결 안내가 표시됩니다.",
     "Agenda": "날짜와 일정 전환, 시간 및 제목, 월간 화면 복귀와 연말 이동을 검사합니다.",
     "Empty day": "일정 없는 날로 넘어가면 직전 제목과 시각이 지워지고 선택한 날짜를 유지합니다.",
     "Health": "걸음 수와 거리는 순정 걸음 기록을 열고 심박수와 스트레스는 순정 상세 화면을 엽니다. 별도 진입과 요약에서 진입하는 경우를 나누어 검사합니다. 센서 측정 완료는 실기기에서 확인해야 합니다.",
-    "Quick panel": "바로가기 6개, 밝기 막대 탭과 10단계 드래그, 연결 표시 갱신, 제목을 통한 순정 패널 복귀를 검사합니다.",
+    "Quick panel": "바로가기 6개, 밝기 막대 탭과 10단계 드래그, 연결 표시 갱신, 제목을 눌러도 테마 유지를 검사합니다.",
     "Charging": "순정 백분율 문구와 시험 시각을 사용합니다. 빈 눈금 색과 테두리가 다릅니다.",
     "Battery low": "9% 시험 입력입니다. 숫자와 중앙 및 좌우 게이지를 비교했습니다.",
     "Bluetooth": "영어 연결 해제 알림입니다. 한글 모드에서는 순정 안내를 유지합니다.",
@@ -28,7 +31,7 @@ NOTES = {
     "Alarm ring": "순정 알람 시각과 정지, 다시 알림 동작을 검사합니다.",
     "Timer input": "프리셋 목록에서 입력 화면을 열고 분 선택기를 두 번 움직입니다. 순정 저장 함수에 300초와 600초가 전달되고 START로 10분 타이머가 시작되는지 검사합니다. 시간 선택 범위는 순정 00~99입니다.",
     "Timer end": "정지와 다시 시작을 누른 뒤 순정 타이머 서비스 호출을 검사합니다.",
-    "Lap history": "순정 스톱워치에 세 랩을 입력했습니다. 기록 제목으로 순정 목록을 여는 경로도 있습니다.",
+    "Lap history": "순정 스톱워치에 세 랩을 입력했습니다. 제목을 눌러도 테마를 유지하고 BACK으로 돌아갑니다.",
     "Heart rate": "순정 수치 칸에 72, 108, 미측정, 72를 차례로 입력해 갱신을 검사합니다. 하단 파형은 장식입니다.",
     "Stress": "순정 기록에서 점수와 시각을 읽습니다. 미측정, 0, 100, 38과 호흡 버튼의 이동 경로를 검사합니다.",
     "Sleep": "7시간 28분의 시험 기록과 22개 구간의 단계 색을 검사합니다. 화면을 누르면 순정 상세 정보가 나타납니다.",
@@ -117,7 +120,10 @@ def review(q, package):
         )
     add("approved-022", 2, [("Agenda", q / "extra/agenda-0.png"),
                             ("Empty day", q / "extra/empty-0.png")], 0.9)
-    assert len(pages) == 32
+    add("approved-023", 3, [("VOX photo", q / "apps/remote-0.png"),
+                            ("VOX recording", q / "apps/record-0.png"),
+                            ("VOX prompt", q / "extra/hint-0.png")], 0.8)
+    assert len(pages) == 35
     # Preserve the original pixel grid in each comparison pair.
     font = ImageFont.truetype(
         str(MEDIA.parents[2] / "build/fonts/JetBrainsMono.ttf"), 15
@@ -142,7 +148,7 @@ def review(q, package):
     html = (
         HEADER
         + f"""<p>왼쪽은 시안, 오른쪽은 빌드한 펌웨어를 에뮬레이터에서 실행한 화면입니다. 원본은 256 × 402 픽셀이며 시험값을 사용했습니다. 실기기 캡처가 아닙니다.</p>
-    <p>화면을 세로 방향으로 다섯 구역으로 나누고 각 구역의 밝은 픽셀이 상대 화면에서 가로와 세로 각 4픽셀 안에 있는지 양방향으로 검사합니다. 가장 낮은 비율을 표시합니다. 추가 앱 7개는 80%, 나머지는 90% 미만이면 재검토합니다. 색상과 글자 내용, 동작의 일치 여부는 별도 확인이 필요합니다.</p>
+    <p>화면을 세로 방향으로 다섯 구역으로 나누고 각 구역의 밝은 픽셀이 상대 화면에서 가로와 세로 각 4픽셀 안에 있는지 양방향으로 검사합니다. 가장 낮은 비율을 표시합니다. 추가 앱 7개와 카메라 연동 화면 3개는 80%, 나머지는 90% 미만이면 재검토합니다. 색상과 글자 내용, 동작의 일치 여부는 별도 확인이 필요합니다.</p>
     <label><input type=checkbox> 차이가 큰 화면 {len(blocked)}개만 보기</label><main>"""
     )
     pixel_report = ["screen,layout_min,rgb565_different_pixels,different_over_32"]

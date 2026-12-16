@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
  * R390XXU0AZA3 only. The window manager still owns the applications.
  * Read their live view models, and deliver taps to the original controls.
- * Calendar keeps navigation local. Other headings reveal the original page.
+ * Only expose native pages for additional functions.
  */
 #define app_child(o,i) F(0x2c27afb0, lv_obj_t *, (lv_obj_t *, i32))(o,i)
 #define app_count(o) F(0x2c27aff0, u32, (lv_obj_t *))(o)
@@ -26,7 +26,7 @@ typedef struct {
     SmoothFont fonts[FONT_UTILITY+1];
     u16 ink, dim, dark;
     u8 app, changed, building, clock12, original, root_scroll, timer_skin, history;
-    u8 cal_detail, cal_index, cal_count;
+    u8 cal_detail, cal_index, cal_count, remote, remote_hint, prime;
     int month, cal_month; u32 selected, cal_seen, cal_events;
     int *alive;                     /* app_tap's flag while a stock handler runs */
     u32 state, refreshed, progress, level;
@@ -58,7 +58,36 @@ static u8 *model(AppSkin *a) {
     u8 *p=MODEL(ptrs[a->app]);
     return p && NODE(p,0)==a->root ? p : 0;
 }
+/* Single AZA3 pointer on the GUI thread. Keep tracking even if a
+   gesture rebuilds the original pressed widget before release. */
+static struct { i32 press[2]; int dragged; } tap __attribute__((section(".view_state")));
+static int stationary(lv_event_t *e,u32 wanted) {
+    /* A horizontal swipe inside a vertically scrolling list can end in
+       SHORT_CLICKED even after GESTURE. Track travel on the pressed key,
+       including a swipe that returns to its starting point. */
+    u32 code=lv_event_get_code(e);
+    if (code==EV_PRESSED || code==2) {
+        i32 xy[2];
+        F(0x2c279310,void,(lv_indev_t *,i32 *))(lv_indev_get_act(),xy);
+        if (code==EV_PRESSED) {
+            tap.press[0]=xy[0]; tap.press[1]=xy[1]; tap.dragged=0;
+        } else if ((u32)(xy[0]-tap.press[0]+12)>24 || (u32)(xy[1]-tap.press[1]+12)>24)
+            tap.dragged=1;
+        return 0;
+    }
+    if (code==EV_CLICKED || code==EV_PRESS_LOST) tap.dragged=0;
+    return code==wanted && !tap.dragged;
+}
 #include "signal.h"
+/* AZA3 copies 592 bytes at 0x2c141054. Title starts 24 bytes into
+   that snapshot. Only route CAMERA to media for our foreground session. */
+static int vox_title(const volatile u8 *s) {
+    return s[0]=='V' && s[1]=='O' && s[2]=='X' && s[3]=='1' && s[4]==' ';
+}
+#define PLAYER_TITLE ((volatile u8 *)0x2010c638)
+static int remote_ready(const u8 *p) {
+    return p[676] && p[64]==3 && vox_title(p+88) && vox_title(PLAYER_TITLE);
+}
 static void native_page(AppSkin *a) {
     if(a->original) return;
     a->original=1;
@@ -82,6 +111,7 @@ static void utility_tap(AppSkin *,u32);
 static void app_refresh(lv_timer_t *);
 static void app_tap(lv_event_t *e) {
     AppSkin *a=lv_event_get_user_data(e);
+    if (!stationary(e,SHORT_TAP)) return;
     u32 key=(u32)USER_DATA(lv_event_get_target(e));
     if (key==ORIGINAL) { native_page(a); return; }
     u8 *p=model(a);
@@ -96,7 +126,8 @@ static void app_tap(lv_event_t *e) {
     u32 event=SHORT_TAP;
     switch (a->app) {
     case APP_MEDIA:
-        if (p[656]) { native_page(a); return; }
+        if (p[656] || (a->remote && !remote_ready(p)) ||
+            (!a->remote && vox_title(p+88))) return;
         if (key==QUIETER || key==LOUDER) {
             u32 volume=WORD(p,228),max=WORD(p,220);
             if (!p[676] || !max || volume>max || (key==QUIETER?!volume:volume==max)) return;
@@ -122,8 +153,7 @@ static void app_tap(lv_event_t *e) {
         }
         event=EV_CLICKED; break;
     case APP_STOPWATCH:
-        /* No stock start yet (it is being rebuilt): use the original page. */
-        if (key==10) { target=watch_start(a->root); if (!target) native_page(a); break; }
+        if (key==10) { target=watch_start(a->root); break; }
         if (STOP_DATA[8]==1) target=NODE(p,key==PRIMARY?20:16);
         if (STOP_DATA[8]==2) target=NODE(p,key==PRIMARY?28:24);
         break;
@@ -155,7 +185,7 @@ static void app_tap(lv_event_t *e) {
 static void action(AppSkin *a,lv_obj_t *o,u32 key) {
     USER_DATA(o)=(void *)key;
     lv_obj_add_flag(o,FL_CLICKABLE);
-    lv_obj_add_event_cb(o,app_tap,SHORT_TAP,a);
+    lv_obj_add_event_cb(o,app_tap,0,a);
 }
 #define box(a,x,y,w,h,c) app_box(a,PAIR(x,y),PAIR(w,h),c)
 static lv_obj_t *app_box(AppSkin *a,u32 xy,u32 wh,u16 c) {
@@ -210,7 +240,19 @@ static char *duration(char *b,u32 seconds) {
 }
 /* AZA3's image sizes and fonts differ on the watch. Leave its lists
  * intact behind an opaque, independently scrollable picker. */
+static void picker_gesture(lv_event_t *e) {
+    (void)e;
+    if (lv_indev_get_gesture_dir(lv_indev_get_act())==2) {
+        /* Leave the picker intact for the entire outgoing slide. AZA3 may
+           still have a reset/editor substate and rebuild another picker. */
+        tap.dragged=1;
+        ui_gesture_consume();
+        wm_open(3,-1,0,BACK_ANIM);
+    }
+}
 static void presets(AppSkin *a) {
+    lv_obj_clear_flag(a->header,1u<<15); /* GESTURE_BUBBLE */
+    lv_obj_add_event_cb(a->header,picker_gesture,EV_GESTURE,0);
     /* page_state packs the two list sizes in low/high bytes. AZA3
        puts recents before presets when both lists are present. */
     int last=a->state>=256?2:1;
@@ -413,7 +455,7 @@ static void lap_history(AppSkin *a) {
         const RailPart *l=&rails[i];
         box(a,l->x,l->y,l->width,l->height,l->dim?a->dim:a->ink);
     }
-    action(a,label(a,8,31,240,FONT_LAPHEAD,a->ink,ALIGN_CENTER,"LAP HISTORY"),ORIGINAL);
+    label(a,8,31,240,FONT_LAPHEAD,a->ink,ALIGN_CENTER,"LAP HISTORY");
     u32 count=p[248];
     u32 ms=WORD(p,8+4*count);
     lap_text(b,ms);
@@ -569,7 +611,7 @@ static void skin_weather(AppSkin *a,u8 *p) {
 #include "utilities.h"
 static u32 page_state(AppSkin *a,u8 *p) {
     switch (a->app) {
-    case APP_MEDIA: return p[64]+256*p[676];
+    case APP_MEDIA: return p[64]+256*p[676]+65536*!!p[656]+131072*vox_title(p+88);
     case APP_FIND: return p[13];
     case APP_WEATHER: return p[108]+(lv_tick_get()/60000u)*256;
     case APP_HEALTH: return lv_tick_get()/5000;
@@ -654,13 +696,18 @@ __attribute__((noinline)) static void skin_page(AppSkin *a,u8 *p) {
         }
         a->history=0;
     }
+    if (a->app==APP_MEDIA && vox_title(p+88) && font_load(&a->fonts[FONT_UTILITY],FONT_UTILITY))
+        a->remote=1;
     int cal=a->app==APP_CALENDAR;
-    const char *title=cal && a->cal_detail?"< CALENDAR":app_names[a->app];
-    action(a,label(a,12,21,158,FONT_TITLE,a->ink,ALIGN_LEFT,title),cal?CAL_HOME:ORIGINAL);
+    const char *title=cal && a->cal_detail?"< CALENDAR":app_names[a->remote?APP_CAMERA:a->app];
+    lv_obj_add_flag(a->header,FL_CLICKABLE);
+    lv_obj_t *heading=label(a,12,21,158,FONT_TITLE,a->ink,ALIGN_LEFT,title);
+    if (cal) action(a,heading,CAL_HOME);
+    else if (a->app==APP_WEATHER) action(a,heading,ORIGINAL);
     a->clock=label(a,174,21,70,FONT_INFO,WHITE_INK,ALIGN_RIGHT,"");
     box(a,12,41,233,1,a->ink);
-    if (a->app>=APP_WORLD) {
-        lv_obj_add_flag(a->header,FL_CLICKABLE);
+    if (a->remote) camera_page(a);
+    else if (a->app>=APP_WORLD) {
         utility_page(a);
     } else if (picker) {
         if (a->app==APP_TIMER) presets(a);
@@ -678,14 +725,34 @@ static void app_refresh(lv_timer_t *timer) {
     AppSkin *a=timer_user_data(timer);
     u8 *p=model(a);
     if (!p || a->original) return;
-    if (a->changed || page_state(a,p)!=a->state) skin_page(a,p);
+    /* LVGL direct mode alternates two display buffers. Prime both after
+       a page swap, before later small invalidations can revive the old UI. */
+    if (a->changed || page_state(a,p)!=a->state) {
+        skin_page(a,p);
+        a->prime=2;
+    }
+    if (a->prime) {
+        F(0x2c2782a8,void,(lv_obj_t *))(a->root);
+        a->prime--;
+    }
     if (!a->clock) return;
     u32 now=lv_tick_get();
     if (!a->time[0] || now-a->refreshed>=500) {
         a->refreshed=now;
         char b[6]; current_hm(b,a->clock12);
         TXT(a->clock,a->time,b);
-        if (a->app==APP_MEDIA) media_values(a,p);
+        if (a->remote) {
+            char status[24];
+            int n=0;
+            if (remote_ready(p)) {
+                while (n<22 && p[93+n]>=32 && p[93+n]<127) {
+                    status[n]=p[93+n]; n++;
+                }
+            }
+            status[n]=0;
+            if (TXT(a->value[0],a->cache[0],n?status:"OPEN VOX CAM"))
+                F(0x2c2782a8,void,(lv_obj_t *))(a->root);
+        } else if (a->app==APP_MEDIA) media_values(a,p);
         if (a->app==APP_TIMER && a->value[0]) timer_values(a,p);
     }
     if (a->app==APP_CALENDAR) calendar_tick(a);
@@ -702,6 +769,11 @@ static void app_event(lv_event_t *e) {
         hg_close(&a->hg);
         font_drop(a->fonts,FONT_UTILITY+1);
         app_free(a);
+    } else if (code==EV_GESTURE && !a->building && !a->original && !a->alive) {
+        /* The native root processes a gesture before this callback. Finish
+           its tree swap before the display timer can flush an unskinned page. */
+        app_refresh(a->timer);
+        F(0x2c2782a8,void,(lv_obj_t *))(a->root);
     } else if (!a->building && !a->original && (code==CHILD_CREATED || code==CHILD_DELETED)) {
         /* Coalesce stock child mutations. Rebuild outside the event handler
            on the next LVGL pass rather than waiting up to 125 ms. */

@@ -39,6 +39,17 @@ class Harness(unittest.TestCase):
             with self.assertRaises(ValueError):
                 e.matrix(log, ["A"], ["0", "stock"])
 
+    def test_swipe_matrix(self):
+        lines = [f"PASS swipe LCD {win} {theme} {y}" for theme in range(6)
+                 for win in e.APPS for y in ((21,58,210) if win==29 else (21,))]
+        lines += [f"PASS {case} {theme}" for theme in range(6)
+                  for case in ("reset back route", "VOX CAM controls and session loss")]
+        e.transitions("\n".join(lines))
+        for key in ["PASS swipe LCD 29 4 210","PASS reset back route 3",lines[-1]]:
+            for broken in (lines+[key], [line for line in lines if line!=key]):
+                with self.assertRaises(ValueError):
+                    e.transitions("\n".join(broken))
+
     def test_layout(self):
         path = self.q / "pixels.csv"
         titles = list(e.CONTRACT["minimum_layout"])
@@ -54,7 +65,7 @@ class Harness(unittest.TestCase):
                 writer.writerow(["screen", "layout_min"])
                 writer.writerows((v, score) for v in names)
             if names == titles and score == "1":
-                self.assertEqual(e.check_layout(path), 32)
+                self.assertEqual(e.check_layout(path), 35)
             else:
                 with self.assertRaises(ValueError):
                     e.check_layout(path)

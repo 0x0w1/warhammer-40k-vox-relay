@@ -76,7 +76,7 @@ def generate(binary=False):
         raw = bytes(data[start:])
         # Compress the temperature numerals as well as the masks to free
         # room before dw_views.bin. Keep in-place expansion bounded.
-        if not size or name == "TEMP":
+        if not size or name in ("TEMP", "MENU"):
             packed, gap = pack_block(raw)
             if gap + len(packed) <= len(raw):
                 data[start:] = packed

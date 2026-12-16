@@ -9,7 +9,7 @@ from functools import partial
 from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from emu_fit3_apps import extract_image, pointer, Screen, children, A, Lang, Rig, fwd
+from emu_fit3_apps import extract_image, check_swipe, pointer, Screen, children, A, Lang, Rig, fwd
 
 APPS = {
     43: "WORLD CLOCK",
@@ -257,6 +257,7 @@ def exercise(image, lang, out, win, theme, stock=False):
         assert bounds == (0, 0, 255, 401), (win, bounds)
         s.png(str(out / f"{win}-{theme}.png"), 1)
         check_text(APPS[win], "09:15" if half else "21:15")
+        check_swipe(s,root,win,theme)
         if win == 43:
             check_text(
                 "SEOUL",
@@ -385,11 +386,16 @@ def exercise(image, lang, out, win, theme, stock=False):
             assert e.u8(0x200FADC5) == 1
             tap(20)
             assert e.u8(0x200FADC5) == 0
+            tap(22)
+            check_text("CAMERA","OPEN VOX CAM")
+            s.png(str(out/f"hint-{theme}.png"),1)
+            assert not sent
             tap(21)
             assert any("119b68" in a for a, _ in e.stub_log)
         if win not in (71, 78):
-            tap(6)
-            assert e.u32(children(e, root)[-1] + 36) & 1
+            panel=children(e,root)[-1]
+            e.call(A["event_send"],children(e,panel)[0],4,0)
+            assert not e.u32(panel+36)&1 and APPS[win] in labels()
 
     else:
         assert APPS[win] not in labels()

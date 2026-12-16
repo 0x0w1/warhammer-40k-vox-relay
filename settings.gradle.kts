@@ -13,4 +13,4 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "death-watch"
-include(":app", ":watchface")
+include(":app", ":watchface", ":camera")

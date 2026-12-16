@@ -33,7 +33,7 @@ def require(ok, detail):
 def references(root=ROOT):
     refs = CONTRACT["references"]
     require(
-        len(refs) == 10 and len(CONTRACT["minimum_layout"]) == 32,
+        len(refs) == 11 and len(CONTRACT["minimum_layout"]) == 35,
         "incomplete Fit3 contract",
     )
     for name, expected in refs.items():
@@ -77,6 +77,16 @@ def frames(path, count):
     return len(rows)
 
 
+def transitions(log):
+    lines = Counter(log.splitlines())
+    for theme in THEMES[:6]:
+        for win in APPS:
+            for y in ((21, 58, 210) if win == 29 else (21,)):
+                key = f"PASS swipe LCD {win} {theme} {y}"
+                require(lines[key] == 1, f"missing or duplicate swipe: {key}")
+    matrix(log, ["reset back route", "VOX CAM controls and session loss"], THEMES[:6])
+
+
 def evidence(q, ids, sha):
     def logs(prefix):
         return "\n".join(
@@ -102,6 +112,7 @@ def evidence(q, ids, sha):
     ):
         require("PASS " + case in passes, "watch regression missing: " + case)
     matrix(logs("apps") + logs("utilities"), APPS.values())
+    transitions(logs("apps") + logs("utilities"))
     require(logs("apps").count("PASS timer pointer transitions") == 6,
             "missing timer transition checks")
     require(logs("apps").count("PASS weather horizontal scroll, hour 1 through 12 and back")==6,
@@ -156,6 +167,7 @@ def evidence(q, ids, sha):
             for t in range(6):
                 frames(q / f"updates{half}/{w}-{t}.frames", 12)
     return dict(
+        swipe_traces=(len(APPS)+2)*6,
         layouts=check_layout(q / "pixels.csv"),
         watch=len(passes),
         app_entries=len(APPS) * 12,

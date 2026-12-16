@@ -206,6 +206,23 @@ VIEW_PATH = "/nand/system/image/dw_views.bin"
 RESIDENT_MAX = 19700
 
 
+def view_branches(image, direction):
+    """Make nearby Thumb calls to the same destination compress together.
+
+    Only change the 22 low displacement bits of F0xx..F7xx F8xx..FFxx
+    pairs. These halfword classes cannot overlap or change, so the inverse
+    also restores literal data which happens to have the same pattern.
+    """
+    result = bytearray(image)
+    for off in range(0, len(image) - 2, 2):
+        a, b = struct.unpack_from("<HH", image, off)
+        if a & 0xf800 == 0xf000 and b & 0xf800 == 0xf800:
+            value = ((a << 11) | (b & 2047)) + direction * (off // 2)
+            struct.pack_into("<HH", result, off, 0xf000 | ((value >> 11) & 2047),
+                             0xf800 | (value & 2047))
+    return bytes(result)
+
+
 def link_views(work, obj, services):
     """Keep every section reachable from a firmware hook resident. Link the
     other sections twice, as in the toolkit F3X builder. Only whole image
@@ -248,7 +265,10 @@ SECTIONS {
         if not VIEW_BASE <= value < VIEW_BASE+len(image) or u32(other,off) != value+step:
             sys.exit("unexpected view relocation at %#x" % off)
         offsets.append(off)
-    payload = image + struct.pack("<%dH" % len(offsets), *offsets)
+    normalized = view_branches(image, 1)
+    if view_branches(normalized, -1) != image:
+        sys.exit("view branch round trip failed")
+    payload = normalized + struct.pack("<%dH" % len(offsets), *offsets)
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from fit3_pack import pack_block
     packed, gap = pack_block(payload)
@@ -584,8 +604,8 @@ def build(stock, out, tk, windows, bluetooth_patches, allow_ext, analyze, langua
     # Upgrades from v0.21.0 already have empty language packs. Reclaim
     # space in dw_ui.bin first, even when the animations are omitted.
     views = Path(work, "dw_views.bin").read_bytes()
-    # v0.21.1 already has packed masks (150132) and views (21258).
-    if len(views) + len(p.raw("/nand/system/image/dw_ui.bin")) > 150132 + 21258:
+    # v0.22.0 already has packed masks (146588) and views (22212).
+    if len(views) + len(p.raw("/nand/system/image/dw_ui.bin")) > 146588 + 22212:
         sys.exit("UI tables do not free enough room for the views")
     add_file(p, VIEW_PATH, views)
     try:

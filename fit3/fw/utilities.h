@@ -106,7 +106,7 @@ static void world_page(AppSkin *a){
             app_left(a,101,y+34,FONT_INFO,MUTED,b);
         }
     }
-    hit(a,0,45,256,350,ORIGINAL);
+    if(n>3) hit(a,0,45,256,350,ORIGINAL);
 }
 static void calc_page(AppSkin *a){
     static const char keys[][3]={"AC","","%","÷","7","8","9","×","4","5","6","-","1","2","3","+","±","0",".","="};
@@ -155,16 +155,22 @@ static void settings_page(AppSkin *a){
     a->header=head;
 }
 static void camera_page(AppSkin *a){
-    int delay=*(volatile u8 *)0x200fadc5;
+    int delay=!a->remote && *(volatile u8 *)0x200fadc5;
     symbol_at(a,128,154,ART_IRIS,a->ink);
-    round_box(a,74,259,7,7,a->ink);
-    app_left(a,93,262,FONT_INFO,a->ink,"CONNECTED");
+    if (a->remote || a->remote_hint)
+        a->value[0]=label(a,8,262,240,FONT_INFO,a->ink,ALIGN_CENTER,a->remote?"":"OPEN VOX CAM");
+    else {
+        round_box(a,74,259,7,7,a->ink);
+        app_left(a,93,262,FONT_INFO,a->ink,"CONNECTED");
+    }
     symbol_at(a,128,337,ART_SHUTTER,a->ink);
     round_box(a,96,305,65,65,WHITE_INK);
     symbol_at(a,45,336,ART_DELAY,delay?WHITE_INK:a->ink);
     if(delay) label(a,15,369,60,FONT_INFO,WHITE_INK,ALIGN_CENTER,"ON");
     symbol_at(a,210,336,ART_RECONNECT,a->ink);
-    hit(a,11,303,67,72,20);hit(a,84,292,88,89,21);hit(a,179,300,63,75,ORIGINAL);
+    hit(a,11,303,67,72,a->remote?PREVIOUS:20);
+    hit(a,84,292,88,89,a->remote?PRIMARY:21);
+    hit(a,179,300,63,75,a->remote?NEXT:22);
 }
 static void alarm_page(AppSkin *a){
     u32 n=F(0x2c156080,u32,(void))();
@@ -375,7 +381,7 @@ static void utility_tap(AppSkin *a,u32 key){
     } else if(a->app==APP_CALC && key>=20 && key<40){
         static const u8 map[]={19,18,16,14,7,8,9,13,4,5,6,12,1,2,3,11,17,0,10,15};
         int index=map[key-20];
-        if(!is_widget(r,index+1,BUTTON_CLASS)) {native_page(a);return;}
+        if(!is_widget(r,index+1,BUTTON_CLASS)) return;
         calc_update(a);
         if(index==15 && a->cache[1][0]){
             char expr[160];
@@ -396,19 +402,23 @@ static void utility_tap(AppSkin *a,u32 key){
             lv_label_set_text(a->value[1],a->cache[1]);
         }
     } else if(a->app==APP_CAMERA){
+        if(key==22) {
+            if(vox_title(PLAYER_TITLE) && PLAYER_TITLE[-24]==3) wm_open(2,0x1c,0,0xf);
+            else { a->remote_hint=1; a->changed=1; }
+            return;
+        }
         if(*(volatile u8*)0x200fadc4==1 && is_widget(r,0,OBJ_CLASS)){
             lv_obj_t *panel=app_child(r,0);
             if(is_widget(panel,key-20,IMAGE_CLASS)){
                 send_tap(app_child(panel,key-20),EV_CLICKED);return;
             }
         }
-        native_page(a);
     } else if(a->app==APP_ALARM){
         if(key==PRIMARY){
             if(F(0x2c156080,u32,(void))()<20){
                 F(0x2c15af0c,void,(u32))(0);
                 F(0x2c224f04,void,(void))();
-            } else native_page(a);
+            }
             return;
         }
         u8 *model=MODEL(0x20114b1c);
@@ -423,6 +433,5 @@ static void utility_tap(AppSkin *a,u32 key){
                 }
             }
         }
-        native_page(a);
     }
 }

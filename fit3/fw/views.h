@@ -63,6 +63,17 @@ static u8 *view_load(void) {
     lv_fs_close(file);
     if(!ok || !view_matches(img+gap,packed) ||
        !unpack_block(img,size,img+gap,packed)) goto fail;
+    /* Inverse of view_branches. Restore instructions and literal data
+       before relocating pointers. The offset table is never filtered. */
+    u16 *words=(u16 *)img;
+    for (u32 i=0;i+1<length/2;i++) {
+        u32 a=words[i],b=words[i+1];
+        if ((a&0xf800)==0xf000 && (b&0xf800)==0xf800) {
+            u32 v=((a<<11)|(b&2047))-i;
+            words[i]=0xf000|((v>>11)&2047);
+            words[i+1]=0xf800|(v&2047);
+        }
+    }
     const u16 *offset=(const u16 *)(img+length);
     for(u32 i=0;i<count;i++) {
         u32 at=offset[i];

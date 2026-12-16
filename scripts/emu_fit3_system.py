@@ -605,9 +605,9 @@ def exercise(image, lang, out, win, theme, stock=False, via_health=False):
             assert e.cstr(e.call(0x2C28DF00, body[-1])) == "OFFLINE"
             assert pixel(219, 316) > 0xDF00
             e.call(0x2C27D8FC, body[0], 4, 0)
-            assert e.u32(panel + 36) & 1
+            assert not e.u32(panel + 36) & 1
             print(
-                "PASS quick routes, 10 brightness steps, drag and sync, disconnect and stock panel", flush=True
+                "PASS quick routes, 10 brightness steps, drag and sync, disconnect and protected panel", flush=True
             )
     if win in (0x1F, 0x91) and not stock:
         panel = children(e, root)[-1]
@@ -689,6 +689,11 @@ def exercise(image, lang, out, win, theme, stock=False, via_health=False):
         assert state[0]==3 and "PAUSE" in visible()
         tap()
         assert events==[(16,4),(16,4),(20,4),(16,4)],events
+        heading=children(e,panel)[0]
+        e.call(0x2C27D8FC,heading,4,0)
+        assert not e.u32(panel+36)&1
+        e.call(0x2C27D8FC,heading,5,0)
+        assert e.u32(panel+36)&1, "workout end inaccessible"
         print("PASS walking, rejected pause, pause, resume and pause again",flush=True)
     if win == 0x96:
         # Exercise both stages of AZA3 editing. Intercept only persistence.
@@ -704,6 +709,9 @@ def exercise(image, lang, out, win, theme, stock=False, via_health=False):
                 s.settle(5)
         else:
             panel = children(e, root)[-1]
+            heading=children(e,panel)[0]
+            e.call(0x2C27D8FC,heading,4,0)
+            assert not e.u32(panel+36)&1
             digits = children(e,panel)[3:9]
             wheels = children(e,panel)[9:11]
             buttons = children(e,panel)[11:]

@@ -23,6 +23,7 @@ INK = [0x74ff, 0xfbae, 0xedea, 0x6ed9, 0xd5b0, 0xc5f5]
 
 def pointer(s):
     """Feed coordinates through AZA3's input timer and LVGL hit testing."""
+    if hasattr(s,"touch"): return s.touch
     e=s.e
     drv=0x2013187c
     e.call(0x2c2894c8,drv)
@@ -41,7 +42,32 @@ def pointer(s):
         state[:]=[x,y,down]
         s.tick+=20
         e.call(0x2c28a46c,max_insns=30000000)
+    s.device=dev
+    s.touch=touch
     return touch
+
+
+def check_swipe(s, root, win, theme, y=21):
+    """Compare each LCD strip before the next refresh can hide a stray draw."""
+    e=s.e
+    touch=pointer(s)
+    first=bytes(s.fb)
+    count=s.flushes
+    def flush(em):
+        result=s._flush(em)
+        assert bytes(s.fb)==first, (win,theme,y,s.last_area,"swipe changed LCD")
+        return result
+    e.hook(s.flush_addr,flush)
+    try:
+        for x,down in [(18,1),(59,1),(123,1),(205,1),(228,0)]:
+            e.call(0x2c2782a8,root)
+            touch(x,y,down)
+            assert bytes(s.fb)==first, (win,theme,x,y)
+        s.settle(3)
+        assert s.flushes>count and bytes(s.fb)==first
+    finally:
+        e.hook(s.flush_addr,s._flush)
+    print("PASS swipe LCD",win,theme,y,flush=True)
 
 
 def exercise(image, lang, out, win, theme, stock=False):
@@ -90,10 +116,12 @@ def exercise(image, lang, out, win, theme, stock=False):
         e.write(em.arg(3),b"\x01")
         return 1
     signals = []
+    phases = []
     volume = []
     def service(addr):
         def trace(em):
             signals.append(addr)
+            phases.append(em.arg(0))
             return 0
         return trace
     for addr in (0x2c10e9fc,0x2c10ea78,0x2c1410b2,0x2c14109c,0x2c1410ce,0x2c0ff4d4,
@@ -163,8 +191,11 @@ def exercise(image, lang, out, win, theme, stock=False):
     def start_timer(obj, duration, seconds, touch=None):
         assert e.u32(obj+36)&2
         if touch:
-            touch(128,358)
-            touch(128,358,0)
+            x,y,r,b=struct.unpack("<4i",e.read(obj+20,16))
+            center=((x+r+1)//2,(y+b+1)//2)
+            assert 0<=center[0]<256 and 0<=center[1]<402
+            touch(*center)
+            touch(*center,0)
             released = bytes(s.fb)
         else:
             e.call(A["event_send"], obj, 4, 0, max_insns=30000000)
@@ -347,13 +378,33 @@ def exercise(image, lang, out, win, theme, stock=False):
                     s.png(str(out / f"{win}-{theme}-started.png"),1)
                     assert struct.unpack_from("<H",s.fb,2*(54*256+22))[0]!=INK[theme], "editor rails on countdown"
                     cancel=next(o for o in children(e,children(e,root)[-1]) if e.u32(o+16)==2)
-                    e.call(A["event_send"],cancel,4,0,max_insns=30000000)
-                    s.settle(1)
+                    assert struct.unpack("<4i",e.read(cancel+20,16))==(12,334,117,382)
+                    touch(60,358)
+                    touch(60,358,0)
+                    assert bytes(s.fb)==first, "stock frame on reset release"
+                    e.stub(0x2c224f04,0)
+                    e.stub(0x2c0eac08,0)
+                    backs=[]
+                    e.hook(0x2c225ddc,lambda em: backs.append((em.arg(0),em.arg(1),em.arg(3))) or 0)
+                    check_swipe(s,root,win,theme,210)
+                    check_swipe(s,root,win,theme,58)
+                    # Also cover delivery by the watch gesture service even
+                    # when LVGL treats our horizontal trace as a scroll.
+                    if not backs:
+                        e.hook(0x2c279336,lambda em:2)
+                        e.call(A["event_send"],children(e,root)[-1],12,0)
+                        e.hook(0x2c279336,lambda em:e.u8(s.device+0x78)>>4)
+                    assert 1<=len(backs)<=2 and all(b==(3,0xffffffff,0x14) for b in backs),backs
+                    for _ in range(12):
+                        s.settle(1)
+                        assert bytes(s.fb)==first,"uncovered picker during back"
+                    print("PASS reset back route",theme,flush=True)
                     assert bytes(s.fb)==first, (theme,"editor or countdown leaked into picker")
                     print("PASS timer editor, 300/600 seconds, start",theme,flush=True)
         else:
             s.show(root)
             check_header("open")
+        check_swipe(s,root,win,theme)
         active=True
         def is_picker(): return e.u32(children(e,root)[1])==0x2c32ae74
         def tap(key):
@@ -379,7 +430,9 @@ def exercise(image, lang, out, win, theme, stock=False):
             s.settle(4)
         if win in (29, 77):
             if win == 29:
-                start_timer(cards()[6],"10:00",600)
+                # A complete new press is required after a consumed swipe.
+                # Confirm the preset is still usable after re-entering.
+                start_timer(cards()[6],"10:00",600,pointer(s))
             if win == 77:
                 overlay = children(e,root)[-1]
                 start = next(x for x in children(e,overlay) if e.u32(x+16)==10 and e.u32(x+36)&2)
@@ -423,6 +476,30 @@ def exercise(image, lang, out, win, theme, stock=False):
             e.w32(p+80,109000)
             s.settle()
             assert {"한글 제목 테스트", "01:49"} <= labels(),labels()
+        if win==28:
+            def session(state):
+                title=("VOX1 "+state).encode()+bytes(1)
+                e.write(0x2010c638,title)
+                e.write(p+88,title)
+                s.settle(12)
+                assert {"CAMERA",state} <= labels(), labels()
+            session("REAR PHOTO 1X")
+            s.png(str(out/f"remote-{theme}.png"),1)
+            touch=pointer(s)
+            for x,call in [(210,0x2c1410ce),(45,0x2c14109c),(128,0x2c1410b2)]:
+                signals.clear()
+                phases.clear()
+                touch(x,337)
+                touch(x,337,0)
+                assert signals==[call,call] and phases==[2,1],(x,signals,phases)
+            session("FRONT REC 1X")
+            s.png(str(out/f"record-{theme}.png"),1)
+            e.write(0x2010c638,b"Music\0")
+            signals.clear()
+            tap(4)
+            s.settle(12)
+            assert not signals and "OPEN VOX CAM" in labels(),(labels(),signals)
+            print("PASS VOX CAM controls and session loss",theme,flush=True)
         if win==74 and theme==0:
             # Exercise both icon sizes through the same stock record refresh.
             cases = [(0,"CLEAR"), (1,"PARTLY CLOUDY"), (2,"CLOUDY"),
@@ -528,9 +605,9 @@ def exercise(image, lang, out, win, theme, stock=False):
                 assert {"RUNNING","LAP 03","PAUSE"} <= labels()
                 tap(9)
                 overlay=children(e,root)[-1]
-                tap(6)
-                assert e.u32(overlay+36)&1
-                print("PASS lap history, back and native history")
+                e.call(A["event_send"],children(e,overlay)[0],4,0)
+                assert not e.u32(overlay+36)&1 and "LAP HISTORY" in labels()
+                print("PASS lap history, back and protected title")
             else:
                 start_timer(cards()[6],"10:00",600)
     else:
@@ -602,6 +679,11 @@ def check_routes(image):
     assert text(note) == "FACE: STOCK NEEDS RITES"
     toggle_setting(rows[-4], "FACE: STOCK", "FACE: VOX")
     assert len(sent) == len(expected)
+    e.write(0x2010c620,bytes([3]))
+    e.write(0x2010c638,b"VOX1 REAR PHOTO 1X\0")
+    e.call(0x2c210954,0,0,0,0)
+    e.call(A["event_send"],rows[list(expected).index(71)],7,0)
+    assert len(sent)==len(expected)+1 and sent[-1]==(2,28),sent
     print("PASS RITES screen policy and safe return from stock face")
     e.call(0x2c27b164,menu)
     print("PASS 12 RITES routes with duplicate taps suppressed")
