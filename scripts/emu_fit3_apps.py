@@ -160,9 +160,14 @@ def exercise(image, lang, out, win, theme, stock=False):
     def cards():
         return [o for o in children(e,picker()) if e.u32(o)==0x2c32ae74 and e.u32(o+16)>256]
 
-    def start_timer(obj, duration, seconds):
+    def start_timer(obj, duration, seconds, touch=None):
         assert e.u32(obj+36)&2
-        e.call(A["event_send"], obj, 4, 0, max_insns=30000000)
+        if touch:
+            touch(128,358)
+            touch(128,358,0)
+            released = bytes(s.fb)
+        else:
+            e.call(A["event_send"], obj, 4, 0, max_insns=30000000)
         # Check before even one lv_timer_handler pass can repair a stock flash.
         assert {"REMAINING",duration,"/ "+duration,"CANCEL","PAUSE"} <= labels(), labels()
         assert e.u32(0x201151e8)==seconds
@@ -170,6 +175,8 @@ def exercise(image, lang, out, win, theme, stock=False):
             s.settle(1)
             if not frame:
                 first_frame = bytes(s.fb)
+                if touch:
+                    assert released == first_frame, "stock flash on START release"
                 assert struct.pack("<H", INK[theme])*200 in first_frame[:256*44*2]
             assert bytes(s.fb)==first_frame, (theme,duration,frame,"start changed")
 
@@ -304,10 +311,17 @@ def exercise(image, lang, out, win, theme, stock=False):
                     first = bytes(s.fb)
                     # SET TIME forwards to the native three-wheel editor.
                     # Window 0x1e is the separate preset manager.
-                    edit=children(e,picker())[1]
-                    e.call(A["event_send"],edit,4,0,max_insns=30000000)
-                    s.settle()
+                    touch = pointer(s)
+                    touch(177,58)
+                    touch(177,58,0)
+                    editor = bytes(s.fb)
                     widgets=children(e,root)
+                    assert all(e.u32(w+36)&1 for w in widgets[7:-1])
+                    start = children(e,widgets[-1])[0]
+                    assert start != widgets[9] and e.u32(start+16) == 10
+                    for _ in range(12):
+                        s.settle(1)
+                        assert bytes(s.fb)==editor, "stock flash on SET TIME release"
                     assert all(e.u32(w)==0x2c388b1c for w in widgets[1:4])
                     assert e.cstr(e.call(A["label_get_text"],widgets[0]))=="SET TIMER"
                     # AZA3 recentres its 11-option roller at index 5 on
@@ -327,7 +341,8 @@ def exercise(image, lang, out, win, theme, stock=False):
                             assert struct.unpack_from("<H",s.fb,2*(352*256+44))[0]==INK[theme]
                         assert saved[-1]==seconds,saved
                     s.png(str(out / f"{win}-{theme}-editor.png"),1)
-                    start_timer(widgets[9],"10:00",600)
+                    start_timer(start,"10:00",600,touch)
+                    print("PASS timer pointer transitions",theme,flush=True)
                     s.settle(4)
                     s.png(str(out / f"{win}-{theme}-started.png"),1)
                     assert struct.unpack_from("<H",s.fb,2*(54*256+22))[0]!=INK[theme], "editor rails on countdown"

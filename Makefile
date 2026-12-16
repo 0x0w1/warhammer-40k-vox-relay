@@ -28,6 +28,9 @@ emulator:   ## Wear OS 6 큰 원형 에뮬레이터
 fit3:       ## 갤럭시 핏3 .f3x 앱 빌드 (FIT3_TOOLKIT 경로 필요)
 	FIT3_TOOLKIT=$(FIT3_TOOLKIT) scripts/build_fit3.sh
 
+# Use the same isolated compressor for local checks and the clean release checkout.
+fit3-fw fit3-fw-test fit3-fw-release fit3-check fit3-focus fit3-ship: export PATH := $(CURDIR)/build/fit3/venv/bin:$(PATH)
+
 fit3-fw-test: ## 핏3 펌웨어 로더 컴파일 + 패처 테스트 (순정 패키지 없이)
 	FIT3_TOOLKIT=$(FIT3_TOOLKIT) python3 -I scripts/test_build_fit3_fw.py
 	python3 -I scripts/test_qa_fit3_release.py

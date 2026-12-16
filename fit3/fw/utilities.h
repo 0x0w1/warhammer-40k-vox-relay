@@ -198,6 +198,86 @@ static u32 month_days(int year,int month){
     static const u8 lengths[]={31,28,31,30,31,30,31,31,30,31,30,31};
     return lengths[month-1]+(month==2 && year%4==0 && (year%100!=0 || year%400==0));
 }
+enum { CAL_PREV=10, CAL_NEXT, CAL_HOME, CAL_OPEN };
+/* AZA3 returns the number copied and writes the total separately. Request
+ * one 488-byte record at a time, even for days with many appointments. */
+static int calendar_read(u32 *record,u8 *count,u32 day,u8 index) {
+    fill8(record,0,488);
+    *count=0;
+    return F(0x2c0c4550,int,(void*,u32,u32,u8*,u32))(record,1,index,count,day*86400u+43200);
+}
+static char *calendar_time(char *b,u32 stamp,int twelve) {
+    i32 tm[12]; fill8(tm,0,sizeof tm);
+    F(0x2c0cbbbc,void,(u32,i32*))(stamp,tm);
+    format_hm(b,tm[3],tm[2],twelve);
+    return twelve?put(b+5,tm[3]<12?" AM":" PM"):b+5;
+}
+static void calendar_detail(AppSkin *a,u32 day) {
+    u32 record[122]; char b[80];
+    int ok=calendar_read(record,&a->cal_count,day,a->cal_index);
+    if(!ok && a->cal_index) {
+        a->cal_index=0;
+        ok=calendar_read(record,&a->cal_count,day,0);
+    }
+    box(a,12,107,232,1,a->dim);
+    button(a,PRIMARY,12,232,"MONTH");
+    u32 bit=1u<<(a->selected-1);
+    if(!ok || !a->cal_count) {
+        a->cal_events&=~bit;
+        mid(a,202,FONT_MENU,MUTED,"NO EVENTS");
+        return;
+    }
+    a->cal_events|=bit;
+    char *end=calendar_time(b,record[118],a->clock12);
+    if(record[119]>record[118]) calendar_time(put(end," - "),record[119],a->clock12);
+    mid(a,141,a->clock12?FONT_MENU:FONT_TRACK,a->ink,b);
+    char *title=(char*)record+16;
+    title[103]=0;
+    if(!*title) mid(a,184,FONT_MENU,WHITE_INK,"UNTITLED");
+    for(int row=0;row<3 && *title;row++) {
+        one_line(b,title,228,11);
+        if(!*b) break;
+        mid(a,184+26*row,FONT_MENU,WHITE_INK,b);
+        for(char *q=b;*q;q++) title++;
+    }
+    if(a->cal_count>1) {
+        for(int j=0;j<2;j++) {
+            int x=j?191:12;
+            lv_obj_t *o=box(a,x,265,53,46,a->dark);
+            set_radius(o,6); action(a,o,j?NEXT:PREVIOUS);
+            label(a,x,288,53,FONT_TRACK,a->ink,ALIGN_CENTER,j?">":"<");
+        }
+        putn(put(putn(b,a->cal_index+1,1)," / "),a->cal_count,1);
+        mid(a,288,FONT_MENU,MUTED,b);
+    }
+}
+static void calendar_tap(AppSkin *a,u32 key) {
+    if(key==CAL_HOME || key==PRIMARY) {
+        if(!a->cal_detail) a->month=a->selected=0;
+        a->cal_detail=0;
+    } else if(key==CAL_PREV || key==CAL_NEXT) {
+        int step=key==CAL_NEXT?1:-1;
+        u32 last=month_days(a->month/12,a->month%12+1);
+        if(a->cal_detail && (step<0?a->selected>1:a->selected<last)) a->selected+=step;
+        else {
+            int m=a->month+step;
+            if(m<1971*12 || m>=2105*12) return;
+            a->month=m;
+            a->selected=a->cal_detail && step<0?month_days(m/12,m%12+1):1;
+        }
+    } else if(key==PREVIOUS || key==NEXT) {
+        if(!a->cal_count) return;
+        a->cal_index=(a->cal_index+a->cal_count+(key==NEXT?1:-1))%a->cal_count;
+        a->changed=1;
+        return;
+    } else if(key==CAL_OPEN) a->cal_detail=1;
+    else if(key>=21 && key<=51) {
+        a->cal_detail=a->selected==key-20;
+        a->selected=key-20;
+    } else return;
+    a->cal_index=0;
+    a->changed=1;
+}
 static void calendar_page(AppSkin *a){
     i32 rt[12]; fill8(rt,0,sizeof rt);rtc_get_time(rt);
     if(rt[6]<1971 || rt[6]>2104 || rt[5]<1 || rt[5]>12 || rt[4]<1 || rt[4]>31) {
@@ -213,13 +293,14 @@ static void calendar_page(AppSkin *a){
     /* Event days found in this month survive rebuilds (a day tap, the hour). */
     if(a->cal_month!=a->month) { a->cal_month=a->month; a->cal_seen=a->cal_events=0; }
     char b[80];
-    char *s=put(b,MONTHS[mo-1]);
+    char *s=put(a->cal_detail?put(put2(b,a->selected)," "):b,MONTHS[mo-1]);
     for(char *q=b;q<s;q++) if(*q>='a' && *q<='z') *q-=32;
     if(s>b && s[-1]=='.') s--;
     putn(put(s," "),yr,4);
     mid(a,76,FONT_TRACK,WHITE_INK,b);
     app_left(a,18,76,FONT_TRACK,a->ink,"<");app_right(a,76,FONT_TRACK,a->ink,">");
-    hit(a,0,45,55,60,10);hit(a,201,45,55,60,11);
+    hit(a,0,45,55,60,CAL_PREV);hit(a,201,45,55,60,CAL_NEXT);
+    if(a->cal_detail) { calendar_detail(a,days+a->selected-1); return; }
     for(int j=0;j<7;j++){
         b[0]="MTWTFSS"[j];b[1]=0;
         label(a,10+34*j,119,32,FONT_INFO,a->ink,ALIGN_CENTER,b);
@@ -239,7 +320,7 @@ static void calendar_page(AppSkin *a){
     a->progress=days; a->level=0;
     a->value[0]=app_left(a,14,362,FONT_INFO,a->ink,"");
     a->value[1]=app_left(a,82,362,FONT_MENU,WHITE_INK,"");
-    hit(a,0,335,254,60,ORIGINAL);
+    hit(a,0,335,254,60,CAL_OPEN);
 }
 static void calendar_tick(AppSkin *a) {
     if(!a->value[0]) return;
@@ -248,11 +329,10 @@ static void calendar_tick(AppSkin *a) {
     int j=a->level++,selected=a->selected-1;
     if(j==0) j=selected; else if(j<=selected) j--;
     if(j!=selected && a->cal_seen>>j&1) return;
-    u32 record[122]; fill8(record,0,sizeof record); u8 count=0;
-    u32 epoch=(a->progress+j)*86400u+43200;
-    int ok=F(0x2c0c4550,int,(void*,u32,u32,u8*,u32))(record,1,0,&count,epoch);
+    u32 record[122]; u8 count;
+    int ok=calendar_read(record,&count,a->progress+j,0);
     a->cal_seen|=1u<<j;
-    if(ok && count) a->cal_events|=1u<<j;
+    if(ok && count) a->cal_events|=1u<<j; else a->cal_events&=~(1u<<j);
     if(j==selected){
         char b[80];b[0]=0; i32 tm[12]; fill8(tm,0,sizeof tm);
         if(ok && count){
@@ -285,14 +365,13 @@ static void utility_page(AppSkin *a){
 static void utility_tap(AppSkin *a,u32 key){
     lv_obj_t *r=a->root;
     if(a->app==APP_SETTINGS || a->app==APP_HEALTH){
+        if(a->app==APP_HEALTH) {
+            health_route.tick=lv_tick_get();
+            health_route.kind=key==0x14?PULSE:key==0x13?STRESS:STEP_DETAIL;
+        }
         wm_open(2,key,0,0xf);
     } else if(a->app==APP_CALENDAR){
-        if(key==10 || key==11){
-            if(key==10 && a->month>1971*12) a->month--;
-            if(key==11 && a->month<2104*12+11) a->month++;
-            a->selected=1;
-        } else if(key>=21 && key<=51) a->selected=key-20;
-        a->changed=1;
+        calendar_tap(a,key);
     } else if(a->app==APP_CALC && key>=20 && key<40){
         static const u8 map[]={19,18,16,14,7,8,9,13,4,5,6,12,1,2,3,11,17,0,10,15};
         int index=map[key-20];

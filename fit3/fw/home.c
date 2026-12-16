@@ -388,7 +388,7 @@ static lv_obj_t *menu_build(const Cfg *cfg) {
         mn_key(m, y, 0);
         y += MN_ROW_H + MN_GAP;
     }
-    mk_text(l, 12, y + 6, SCREEN_W - 24, FT_LOG, WHITE_INK, ALIGN_CENTER, "VOX RELAY FW  v0.21.1");
+    mk_text(l, 12, y + 6, SCREEN_W - 24, FT_LOG, WHITE_INK, ALIGN_CENTER, "VOX RELAY FW  v0.22.0");
     m->note = mk_text(l, 12, y + 30, SCREEN_W - 24, FT_LOG, WHITE_INK, ALIGN_CENTER, cfg->safe ? "SAFE MODE TRIPPED" : "");
     menu_colors(m); menu_labels(m);
     lv_obj_add_event_cb(scr, on_menu_screen, 0, m);

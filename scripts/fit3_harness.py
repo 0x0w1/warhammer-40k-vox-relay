@@ -117,7 +117,7 @@ def local(args):
 
 REQUIRED_CHECKS = set(
     """
-unit views watch apps29 apps77 apps28 utilities43 utilities8 system0 system1 system2 system3
+unit views watch apps29 apps77 apps28 utilities43 utilities78 utilities8 system0 system1 system2 system3
 entry0 entry1 entry2 entry3 updates0 updates1 windows helmets rites utilities signal
 compare message_text package_changed
 """.split()

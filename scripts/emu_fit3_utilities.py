@@ -114,12 +114,20 @@ def exercise(image, lang, out, win, theme, stock=False):
 
     def calendar(em):
         day = em.arg(4) // 86400
-        ok = day - now // 86400 in (-11, -5, 0, 4, 9)
-        e.write(em.arg(3), bytes([int(ok)]))
-        if ok:
-            e.w32(em.arg(0) + 472, day * 86400 + 14 * 3600 + 1800)
-            e.write(em.arg(0) + 16, b"Team sync\0")
-        return int(ok)
+        delta = day - now // 86400
+        events = [(14, "Team sync")] if delta in (-11, -5, 0, 4, 9) else []
+        if not delta:
+            events.append((17, "Weekly planning"))
+        e.write(em.arg(3), bytes([len(events)]))
+        index = em.arg(2)
+        if not em.arg(1) or index >= len(events):
+            return 0
+        hour, title = events[index]
+        start = day * 86400 + hour * 3600 + 1800
+        e.w32(em.arg(0) + 472, start)
+        e.w32(em.arg(0) + 476, start + 3600)
+        e.write(em.arg(0) + 16, title.encode() + bytes(1))
+        return 1
 
     e.hook(0x2C0C4550, calendar)
     alarms = [
@@ -295,6 +303,32 @@ def exercise(image, lang, out, win, theme, stock=False):
             check_text("3 + 3", "6")
         if win == 78:
             check_text("DEC 2026", "Team sync", "14:30")
+            tap(13)  # event caption
+            check_text("< CALENDAR", "14 DEC 2026", "Team sync", "14:30 - 15:30", "1 / 2")
+            s.png(str(out / f"agenda-{theme}.png"), 1)
+            tap(4)
+            check_text("Weekly planning", "17:30 - 18:30", "2 / 2")
+            tap(3)
+            check_text("Team sync", "1 / 2")
+            tap(11)
+            check_text("15 DEC 2026", "NO EVENTS", "MONTH")
+            assert "Team sync" not in labels()
+            s.png(str(out / f"empty-{theme}.png"), 1)
+            tap(1)
+            check_text("CALENDAR", "DEC 2026", "NO EVENTS")
+            tap(51)
+            tap(51)  # selected day
+            check_text("31 DEC 2026")
+            tap(11)
+            check_text("01 JAN 2027")
+            tap(10)
+            check_text("31 DEC 2026")
+            tap(12)
+            check_text("DEC 2026", "NO EVENTS")
+            tap(12)
+            check_text("DEC 2026", "Team sync")
+            assert not sent, sent
+            print("PASS calendar agenda, paging, year boundary and today", flush=True)
             tap(11)
             check_text("JAN 2027", "NO EVENTS")
             tap(10)
@@ -353,7 +387,7 @@ def exercise(image, lang, out, win, theme, stock=False):
             assert e.u8(0x200FADC5) == 0
             tap(21)
             assert any("119b68" in a for a, _ in e.stub_log)
-        if win != 71:
+        if win not in (71, 78):
             tap(6)
             assert e.u32(children(e, root)[-1] + 36) & 1
 

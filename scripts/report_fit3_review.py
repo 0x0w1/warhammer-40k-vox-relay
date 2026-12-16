@@ -17,7 +17,9 @@ from review_fit3_utilities import foreground, layout_score
 
 MEDIA = Path(__file__).resolve().parents[1] / "fit3/fw/media"
 NOTES = {
-    "Health": "걸음 수와 거리는 순정 걸음 기록을 열고 심박수와 스트레스는 각 측정 화면을 엽니다. 센서 측정 완료는 실기기에서 확인해야 합니다.",
+    "Agenda": "날짜와 일정 전환, 시간 및 제목, 월간 화면 복귀와 연말 이동을 검사합니다.",
+    "Empty day": "일정 없는 날로 넘어가면 직전 제목과 시각이 지워지고 선택한 날짜를 유지합니다.",
+    "Health": "걸음 수와 거리는 순정 걸음 기록을 열고 심박수와 스트레스는 순정 상세 화면을 엽니다. 별도 진입과 요약에서 진입하는 경우를 나누어 검사합니다. 센서 측정 완료는 실기기에서 확인해야 합니다.",
     "Quick panel": "바로가기 6개, 밝기 막대 탭과 10단계 드래그, 연결 표시 갱신, 제목을 통한 순정 패널 복귀를 검사합니다.",
     "Charging": "순정 백분율 문구와 시험 시각을 사용합니다. 빈 눈금 색과 테두리가 다릅니다.",
     "Battery low": "9% 시험 입력입니다. 숫자와 중앙 및 좌우 게이지를 비교했습니다.",
@@ -113,7 +115,9 @@ def review(q, package):
             ],
             0.9,
         )
-    assert len(pages) == 30
+    add("approved-022", 2, [("Agenda", q / "extra/agenda-0.png"),
+                            ("Empty day", q / "extra/empty-0.png")], 0.9)
+    assert len(pages) == 32
     # Preserve the original pixel grid in each comparison pair.
     font = ImageFont.truetype(
         str(MEDIA.parents[2] / "build/fonts/JetBrainsMono.ttf"), 15
@@ -169,6 +173,8 @@ def review(q, package):
             html += f'<div>{desc}<img width="256" height="402" src="data:image/png;base64,{encode(pic)}" alt="{desc}"></div>'
         html += "</figure><p>시험 본문은 “See you at the station at 8.”입니다. 팝업과 상세 모두 본문 전체를 비교합니다. 수신 날짜는 시험 데이터에 없습니다.</p></section>"
     for title, entries in (
+        ("헬스 요약에서 순정 상세로 이동", (("from-health-32", "걸음·거리"),
+                                  ("from-health-14", "심박수"), ("from-health-13", "스트레스"))),
         ("운동 데이터", (("0c", "자동 기록"), ("0e", "거리 저장"))),
         ("타이머 데이터", (("1e", "프리셋 관리"), ("20", "휴대폰 타이머"))),
     ):

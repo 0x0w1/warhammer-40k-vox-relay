@@ -220,7 +220,7 @@ def link_views(work, obj, services):
         sys.exit("missing independent view entry sections in linker map")
     script = Path(LDS).read_text().replace("SECTIONS {", """
 SECTIONS {
-  .views VIEW_BASE : { *(%s) . = ALIGN(4); } > VIEWS
+  .views VIEW_BASE : { *(%s) . = ALIGN(4); *(.view_state) . = ALIGN(4); } > VIEWS
 """ % " ".join(sections)).replace("MEMORY {", "MEMORY { VIEWS (rx) : ORIGIN = VIEW_BASE, LENGTH = 32K\n")
     lds = work / "split.ld"
     lds.write_text(script)
@@ -437,10 +437,12 @@ def add_fx(p, themes=None):
     """the image files of fit3/fw/face.c in /nand/system/image/: the CRT animations (scripts/gen_fit3_fx.py) and the turning helmets
     (scripts/gen_fit3_helmet.py); returns (count, bytes on the watch)"""
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-    import gen_fit3_fx, gen_fit3_helmet
+    import gen_fit3_fx, gen_fit3_helmet, fit3_deflate
     frames = dict(gen_fit3_fx.generate()); frames.update(gen_fit3_helmet.generate(CACHE))
     if themes is not None: frames = {n: b for n, b in frames.items() if image_theme(n) in themes}   # a test package: only these themes
+    first = len(p.zips)
     for n, raw in sorted(frames.items()): add_file(p, gen_fit3_fx.DEVICE_DIR + n, raw)
+    print("lossless image DEFLATE: saved %d bytes over zlib-9" % fit3_deflate.optimize(p, first))
     return len(frames), sum(len(b) for b in frames.values())
 
 
@@ -582,7 +584,8 @@ def build(stock, out, tk, windows, bluetooth_patches, allow_ext, analyze, langua
     # Upgrades from v0.21.0 already have empty language packs. Reclaim
     # space in dw_ui.bin first, even when the animations are omitted.
     views = Path(work, "dw_views.bin").read_bytes()
-    if len(views) + len(p.raw("/nand/system/image/dw_ui.bin")) > 237298:
+    # v0.21.1 already has packed masks (150132) and views (21258).
+    if len(views) + len(p.raw("/nand/system/image/dw_ui.bin")) > 150132 + 21258:
         sys.exit("UI tables do not free enough room for the views")
     add_file(p, VIEW_PATH, views)
     try:

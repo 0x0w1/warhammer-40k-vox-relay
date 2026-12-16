@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
  * R390XXU0AZA3 only. The window manager still owns the applications.
  * Read their live view models, and deliver taps to the original controls.
- * A tap on the heading reveals the original page (including secondary actions).
+ * Calendar keeps navigation local. Other headings reveal the original page.
  */
 #define app_child(o,i) F(0x2c27afb0, lv_obj_t *, (lv_obj_t *, i32))(o,i)
 #define app_count(o) F(0x2c27aff0, u32, (lv_obj_t *))(o)
@@ -26,6 +26,7 @@ typedef struct {
     SmoothFont fonts[FONT_UTILITY+1];
     u16 ink, dim, dark;
     u8 app, changed, building, clock12, original, root_scroll, timer_skin, history;
+    u8 cal_detail, cal_index, cal_count;
     int month, cal_month; u32 selected, cal_seen, cal_events;
     int *alive;                     /* app_tap's flag while a stock handler runs */
     u32 state, refreshed, progress, level;
@@ -143,7 +144,13 @@ static void app_tap(lv_event_t *e) {
     send_tap(target,event);
     if (!alive) return;
     a->alive=0;
-    if (a->changed) app_refresh(a->timer);
+    if (a->app==APP_TIMER) {
+        /* Finish the swap before returning to LVGL, including the case
+         * where AZA3 reused its tree and emitted no child notification. */
+        a->changed=1;
+        app_refresh(a->timer);
+        F(0x2c2782a8,void,(lv_obj_t *))(a->root);
+    } else if (a->changed) app_refresh(a->timer);
 }
 static void action(AppSkin *a,lv_obj_t *o,u32 key) {
     USER_DATA(o)=(void *)key;
@@ -322,7 +329,12 @@ static void wheel_changed(lv_event_t *e) {
     F(0x2c2782a8,void,(lv_obj_t *))(lv_event_get_user_data(e));
 }
 static void timer_editor(AppSkin *a,lv_obj_t *r) {
-    if(!is_widget(r,9,OBJ_CLASS)) return; /* with the three wheels and units: AZA3's editor */
+    if(!is_widget(r,0,LABEL_CLASS) || !is_widget(r,9,OBJ_CLASS)) return;
+    for(int i=1;i<=3;i++)
+        if(!is_widget(r,i,0x2c388b1c) || !is_widget(r,i+3,LABEL_CLASS)) return;
+    /* Only the styled title, rollers and units remain visible. On hardware
+       the stock Start also has image resources absent in the emulator. */
+    for(u32 i=7;i<app_count(r);i++) show(app_child(r,i),0);
     lv_obj_t *title=app_child(r,0);
     lv_label_set_text(title,"SET TIMER");
     set_text_font(title,&a->fonts[FONT_MENU].f);
@@ -330,7 +342,6 @@ static void timer_editor(AppSkin *a,lv_obj_t *r) {
     for(int j=0;j<3;j++) {
         int x=26+71*j;
         lv_obj_t *wheel=app_child(r,j+1), *unit=app_child(r,j+4);
-        if(widget_class(wheel)!=0x2c388b1c || widget_class(unit)!=LABEL_CLASS) return;
         lv_label_set_text(unit,j==0?"HRS":j==1?"MIN":"SEC");
         app_align(unit,x,98); lv_obj_set_width(unit,62); set_text_align(unit,ALIGN_CENTER);
         set_text_font(unit,&a->fonts[FONT_INFO].f); set_text_color(unit,a->ink);
@@ -347,11 +358,13 @@ static void timer_editor(AppSkin *a,lv_obj_t *r) {
         F(0x2c27d6f6,void,(lv_obj_t *,i32,u32))(wheel,8,0x40000);
         app_align(wheel,x,119); lv_obj_set_size(wheel,62,156);
     }
-    show(app_child(r,7),0); show(app_child(r,8),0);
-    lv_obj_t *start=app_child(r,9);
-    app_align(start,15,333); lv_obj_set_size(start,226,48);
-    action(a,start,10);
-    set_radius(start,8); set_bg_color(start,a->ink); set_bg_opa(start,255);
+    /* Keep the native button for service delivery only. The separate hit
+       target prevents SHORT_CLICKED and CLICKED both reaching AZA3. */
+    a->header=mk_box(r,0,0,256,402,0,PAPER);
+    USER_DATA(a->header)=a;
+    passive(a->header); set_bg_opa(a->header,0);
+    lv_obj_t *start=box(a,15,333,226,48,a->ink);
+    action(a,start,10); set_radius(start,8);
     passive(mk_text(start,0,15,226,&a->fonts[FONT_TITLE].f,PAPER,ALIGN_CENTER,"START"));
 }
 static void skin_timer(AppSkin *a,u8 *p) {
@@ -609,7 +622,10 @@ __attribute__((noinline)) static void skin_page(AppSkin *a,u8 *p) {
         if(a->app==APP_TIMER) {
             if(!a->timer_skin) system_theme((u32)r,EDIT);
             a->timer_skin=1;
+            a->header=a->clock=0;
             timer_editor(a,r);
+            a->building=0;
+            return;
         } else if(a->root_scroll) lv_obj_add_flag(r,FL_SCROLLABLE);
     bare:
         a->header=a->clock=0; a->building=0; return;
@@ -638,7 +654,9 @@ __attribute__((noinline)) static void skin_page(AppSkin *a,u8 *p) {
         }
         a->history=0;
     }
-    action(a,label(a,12,21,158,FONT_TITLE,a->ink,ALIGN_LEFT,app_names[a->app]),ORIGINAL);
+    int cal=a->app==APP_CALENDAR;
+    const char *title=cal && a->cal_detail?"< CALENDAR":app_names[a->app];
+    action(a,label(a,12,21,158,FONT_TITLE,a->ink,ALIGN_LEFT,title),cal?CAL_HOME:ORIGINAL);
     a->clock=label(a,174,21,70,FONT_INFO,WHITE_INK,ALIGN_RIGHT,"");
     box(a,12,41,233,1,a->ink);
     if (a->app>=APP_WORLD) {
@@ -693,6 +711,7 @@ static void app_event(lv_event_t *e) {
 }
 u32 decorate_app(u32 screen, u32 app) {
     if (!screen || is_stock(BOOT_HOME_STOCK) || is_stock(BOOT_MENU_STOCK)) return screen;
+    health_route.kind=0;
     AppSkin *a=app_malloc(sizeof *a);
     if (!a) return screen;
     fill8(a,0,sizeof *a);

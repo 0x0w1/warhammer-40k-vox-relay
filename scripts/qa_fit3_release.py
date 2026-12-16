@@ -81,7 +81,7 @@ def check(stock, pkg):
     )
     for app, groups, folder in (
         ("apps", ["29", "77", "28 34 74"], "apps"),
-        ("utilities", ["43 140 78 71", "8 54 144"], "extra"),
+        ("utilities", ["43 140 71", "78", "8 54 144"], "extra"),
     ):
         for wins in groups:
             add(

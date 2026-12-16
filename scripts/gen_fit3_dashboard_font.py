@@ -74,9 +74,9 @@ def generate(binary=False):
         if len(data)%2: data.append(0)
         lines.append(f'#define FONT_{name} {len(records)}')
         raw = bytes(data[start:])
-        # Monochrome masks have long runs of identical pixels. Only store a
-        # packed mask if it can expand in its original allocation.
-        if not size:
+        # Compress the temperature numerals as well as the masks to free
+        # room before dw_views.bin. Keep in-place expansion bounded.
+        if not size or name == "TEMP":
             packed, gap = pack_block(raw)
             if gap + len(packed) <= len(raw):
                 data[start:] = packed

@@ -13,12 +13,12 @@ from emu_fit3_apps import extract_image, pointer, children, Screen, INK, Lang, R
 import re
 
 
-def exercise(image, lang, out, win, theme, stock=False):
+def exercise(image, lang, out, win, theme, stock=False, via_health=False):
     s = Screen(str(image), str(image.parent))
     s.seed_txt()
     e = s.e
     native_settings = 0x37 <= win <= 0x41
-    if native_settings:
+    if native_settings or via_health:
         # Probe only registers the display. AZA3 lv_disp_drv_register
         # (0x2c289384) leaves its RGB565 backdrop white. Settings roots
         # are transparent and use white labels. Supply a dark display
@@ -140,7 +140,7 @@ def exercise(image, lang, out, win, theme, stock=False):
         (0x2C142C24, Rig._fclose),
     ]:
         e.hook(addr, partial(fn, store))
-    if stock:
+    if stock and not via_health:
         e.w32(0x200FB4E4 + 16 * 48 + 20, 0xD3A70001)
     e.uc.mem_map(0x3CE65000, 8192)
     e.uc.mem_map(0x3CEAD000, 0xC000)
@@ -337,7 +337,23 @@ def exercise(image, lang, out, win, theme, stock=False):
         if theme in (2,3):
             e.stub(0x2C0E8C8C,1)
         e.write(0x20114B24 + 17, bytes([23, 59, 0x3E]) if theme==2 else bytes([6, 30, 0x3E]))
+    if via_health:
+        # Exercise an actual summary tap, intercepting only WM dispatch.
+        # Both sides start with the same summary and input timing.
+        open_health = e.u32(0x2C3B421C + 8 * 48)
+        summary = e.call((open_health | 0x20000000) & ~1, 0, 0, 0, 0, max_insns=30000000)
+        e.w32(0x200FB4E4 + 8 * 48 + 16, summary)
+        s.show(summary)
+        routes = []
+        e.hook(0x2C225DDC, lambda em: routes.append(em.arg(1)) or 0)
+        touch = pointer(s)
+        y = {0x13:317, 0x14:267, 0x32:103}[win]
+        touch(108,y)
+        touch(108,y,0)
+        assert routes == [win], routes
     create = e.u32(0x2C3B421C + win * 48)
+    if via_health and stock:
+        e.w32(0x200FB4E4 + 16 * 48 + 20, 0xD3A70001)
     root = e.call((create | 0x20000000) & ~1, arg, 0, 0, 0, max_insns=19000000)
     e.w32(0x200FB4E4 + 48 * win + 16, root)
     e.call(0x2C2782A8, root)
@@ -369,14 +385,19 @@ def exercise(image, lang, out, win, theme, stock=False):
             msg = f"{pct}%"
             e.write(buf, msg.encode() + b"\0")
             e.call(0x2C28E98C, src, buf)
-        if win == 0x14 and not stock and frame == pulse_frame:
+        if win == 0x14 and not stock and not via_health and frame == pulse_frame:
             parent = children(e, root)[0]
             e.call(0x2C28E98C, children(e, parent)[1], e.put_cstr("72"))
         s.settle(1)
-        if native_settings:
+        if native_settings or via_health:
             settings_frames.append(bytes(s.fb))
         body = b"".join(s.fb[y * 512 + 32 : y * 512 + 480] for y in range(58, 390))
         frames.append((zlib.crc32(body), body == body[:2] * (len(body) // 2)))
+    if via_health:
+        assert len(settings_frames) == 12 and not any(blank for _,blank in frames), frames
+        if not stock:
+            s.png(str(out / f"from-health-{win:02x}-{theme}.png"),1)
+        return settings_frames
     if not stock:
         (out / f"{win:02x}-{theme}.frames").write_text(
             "".join(f"{crc:08x} {int(blank)}\n" for crc, blank in frames)
@@ -784,6 +805,14 @@ def main(pkg, out):
         ids = re.findall(r"^(?:SIGNAL|STOCK)_WINDOW\(0x([0-9a-f]+),", entries.read_text(), re.M)
         for w in os.getenv("WINS", " ".join(ids)).split():
             assert w in ids
+            if w in ("13", "14", "32"):
+                for t in os.getenv("THEMES", "0 stock").split():
+                    if t == "stock":
+                        continue
+                    args = image, lang, out, int(w,16), int(t)
+                    actual = exercise(*args, via_health=True)
+                    assert actual == exercise(*args, stock=True, via_health=True), (w, t)
+                    print("PASS native health detail", w, t, flush=True)
             reference = None
             for label in os.getenv("THEMES", "0 stock").split():
                 frames = exercise(

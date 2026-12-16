@@ -54,7 +54,7 @@ class Harness(unittest.TestCase):
                 writer.writerow(["screen", "layout_min"])
                 writer.writerows((v, score) for v in names)
             if names == titles and score == "1":
-                self.assertEqual(e.check_layout(path), 30)
+                self.assertEqual(e.check_layout(path), 32)
             else:
                 with self.assertRaises(ValueError):
                     e.check_layout(path)

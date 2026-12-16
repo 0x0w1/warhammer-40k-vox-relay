@@ -1,7 +1,10 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
  * AZA3 system windows. Keep native controls, language, animations, input and
  * accessibility. Keep native child indices intact. */
-enum { PANEL, CHARGE, WARNING, LINK, EDIT, ALERT, VITAL, WALK, SPORT, CALL, VOX, POWER, PIN, PULSE, STRESS, DETAIL, NOTICE, TIMER_ALERT, END_RING, ALARM_RING, INCOMING };
+enum { PANEL, CHARGE, WARNING, LINK, EDIT, ALERT, VITAL, WALK, SPORT, CALL, VOX, POWER, PIN, PULSE, STRESS, DETAIL, NOTICE, TIMER_ALERT, END_RING, ALARM_RING, INCOMING, STEP_DETAIL };
+/* One GUI-thread handoff in the relocated RAM module. A detail opened
+ * elsewhere must still use its own theme. Never store a window pointer. */
+static struct { u32 kind, tick; } health_route __attribute__((section(".view_state")));
 typedef struct { void *ctx; u32 rect[19]; i32 x,y; } Rail;
 /* Hangul in stock text (names, messages, Korean times) uses the VOX glyph
  * file. The JetBrains Mono tables and AZA3's watch-face fonts are ASCII only. */
@@ -804,6 +807,10 @@ static void ring_page(lv_obj_t *root,u16 ink,int kind) {
 }
 __attribute__((noinline)) u32 system_theme(u32 screen,u32 kind) {
     if(!screen || is_stock(BOOT_HOME_STOCK) || is_stock(BOOT_MENU_STOCK)) return screen;
+    u32 pending=health_route.kind;
+    health_route.kind=0;
+    if(pending && kind==pending && lv_tick_get()-health_route.tick<2000) return screen;
+    if(kind==STEP_DETAIL) kind=SPORT;
     lv_obj_t *root=(lv_obj_t *)screen;
     SaveFile f; face_cfg_load(&f);
     u16 ink=kind==WARNING?0xfbae:FACE_INK[f.theme];

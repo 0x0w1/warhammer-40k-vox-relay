@@ -348,6 +348,21 @@ class AddFile(unittest.TestCase):
         self.assertEqual(q.raw("/nand/system/image/dw_x.bin"), b"\x01\x02" * 5000)
         self.assertEqual(bytes(q.entries[-1][:4]), bytes(q.entries[q.index["/nand/system/font/language_en.res"]][:4]))   # kind and attribute of a plain file
 
+    def test_lossless_image_zip(self):
+        import fit3_deflate, fwd
+        p = fake_package(Languages.PATHS)
+        first = len(p.zips)
+        for i, data in enumerate((bytes(1024), bytes(range(256))*120, random.Random(0).randbytes(2048))):
+            path = "/nand/system/image/dw_b00%d.bin" % i
+            fw.add_file(p, path, data)
+            z = p.zips[-1]
+            packed = fit3_deflate.compact(z)
+            self.assertEqual(fwd.unzip_single(packed), (path.split("/")[-1], data))
+            self.assertLessEqual(len(packed), len(z))
+            self.assertEqual(fwd.zip_usize(packed), len(data))
+            self.assertEqual(packed, fit3_deflate.compact(z))
+        self.assertEqual(len(p.zips), first + 3)
+
     def test_refused(self):
         p = fake_package(Languages.PATHS)
         with self.assertRaises(fw.Refused): fw.add_file(p, "/nand/system/font/language_en.res", b"x")

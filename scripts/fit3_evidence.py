@@ -33,7 +33,7 @@ def require(ok, detail):
 def references(root=ROOT):
     refs = CONTRACT["references"]
     require(
-        len(refs) == 9 and len(CONTRACT["minimum_layout"]) == 30,
+        len(refs) == 10 and len(CONTRACT["minimum_layout"]) == 32,
         "incomplete Fit3 contract",
     )
     for name, expected in refs.items():
@@ -102,10 +102,14 @@ def evidence(q, ids, sha):
     ):
         require("PASS " + case in passes, "watch regression missing: " + case)
     matrix(logs("apps") + logs("utilities"), APPS.values())
+    require(logs("apps").count("PASS timer pointer transitions") == 6,
+            "missing timer transition checks")
     require(logs("apps").count("PASS weather horizontal scroll, hour 1 through 12 and back")==6,
             "missing weather scroll checks")
     require(logs("utilities").count("PASS health steps, graph, pulse, stress and distance") == 6,
             "missing health detail navigation")
+    require(logs("utilities").count("PASS calendar agenda, paging, year boundary and today") == 6,
+            "missing calendar navigation checks")
     for win in APPS:
         with (q / f"trace/{win}.csv").open() as stream:
             rows = list(csv.DictReader(stream))
@@ -129,6 +133,9 @@ def evidence(q, ids, sha):
         "RESTART": 3,
         "SNOOZE": 3,
         "quick routes, 10 brightness steps, drag and sync": 6,
+        "native health detail 13": 6,
+        "native health detail 14": 6,
+        "native health detail 32": 6,
         "measurement preparation 0x13": 6,
         "measurement preparation 0x14": 6,
     }.items():

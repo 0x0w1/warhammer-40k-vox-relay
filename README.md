@@ -15,7 +15,9 @@ Unofficial Warhammer 40,000 fan firmware for the Galaxy Fit3. It replaces the wa
 
 - Six helmet themes with time, steps, heart rate, stress and battery
 - Phone notifications typed out on a full-screen terminal, in English and Korean
-- The stock apps in matching colors; tap an app's title for the original screen
+- The stock apps in matching colors. Most app titles open the original screen.
+- In Calendar, tap the selected date again or tap the event at the bottom. Use the top arrows to change days and the lower arrows to browse events. Tap MONTH to return or the month view's title to jump to today.
+- In Health, tap a summary row to open the original steps, heart rate or stress details.
 - Swipe the hourly forecast left or right in Weather. Drag hours and minutes separately in Set Alarm, or tap the digits.
 
 ## Install
@@ -23,6 +25,8 @@ Unofficial Warhammer 40,000 fan firmware for the Galaxy Fit3. It replaces the wa
 Only `SM-R390` on Samsung firmware `R390XXU0AZA3` is supported. You need your own copy of that stock firmware and [fit3-toolkit](https://github.com/yksen/fit3-toolkit).
 
 ```sh
+python3 -m venv --system-site-packages build/fit3/venv
+build/fit3/venv/bin/python -m pip install zopfli==0.4.3
 make fit3-fw STOCK=/path/to/stock-aza3.bin
 ```
 
