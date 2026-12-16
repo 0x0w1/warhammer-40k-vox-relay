@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
  * AZA3 system windows. Keep native controls, language, animations, input and
  * accessibility. Keep native child indices intact. */
-enum { PANEL, CHARGE, WARNING, LINK, EDIT, ALERT, VITAL, WALK, SPORT, PREF, CALL, VOX, POWER, PIN, PULSE, STRESS, DETAIL, NOTICE, TIMER_ALERT, END_RING, ALARM_RING, INCOMING };
+enum { PANEL, CHARGE, WARNING, LINK, EDIT, ALERT, VITAL, WALK, SPORT, CALL, VOX, POWER, PIN, PULSE, STRESS, DETAIL, NOTICE, TIMER_ALERT, END_RING, ALARM_RING, INCOMING };
 typedef struct { void *ctx; u32 rect[19]; i32 x,y; } Rail;
 /* Hangul in stock text (names, messages, Korean times) uses the VOX glyph
  * file. The JetBrains Mono tables and AZA3's watch-face fonts are ASCII only. */
@@ -367,7 +367,7 @@ static void signal_draw(lv_event_t *e) {
         stroke(&r,i?251:3,325,2,24,dim);
         stroke(&r,x,395,22,2,ink);
     }
-    if(kind==WALK || kind==VITAL || kind==PANEL || kind>=END_RING || kind==CHARGE || kind==WARNING || kind==PIN || kind==LINK || kind==POWER || kind==STRESS || kind==PULSE || kind==NOTICE || kind==EDIT || kind==PREF) {
+    if(kind==WALK || kind==VITAL || kind==PANEL || kind>=END_RING || kind==CHARGE || kind==WARNING || kind==PIN || kind==LINK || kind==POWER || kind==STRESS || kind==PULSE || kind==NOTICE || kind==EDIT) {
         stroke(&r,15,54,226,1,dim);
         stroke(&r,15,53,28,2,ink);
         stroke(&r,213,53,28,2,ink);
@@ -394,7 +394,7 @@ static void signal_draw(lv_event_t *e) {
         int linked=F(0x2c0e6ef4,int,(void))();
         for(int j=0;j<4;j++) stroke(&r,114+8*j,398-j,5,1+j,linked?ink:dim);
         if(!linked) stroke(&r,114,396,29,2,0xfbae);
-    } else if(kind==WALK || kind==VITAL || kind>=END_RING || kind==NOTICE || kind==EDIT || kind==PREF || kind==POWER || kind==STRESS || kind==PULSE || kind==LINK || kind==PIN) { return;
+    } else if(kind==WALK || kind==VITAL || kind>=END_RING || kind==NOTICE || kind==EDIT || kind==POWER || kind==STRESS || kind==PULSE || kind==LINK || kind==PIN) { return;
     } else if(kind==SPORT || kind==CALL || kind==VOX) {
         static const u8 wave[]={2,3,5,2,6,3,1};
         for(int j=0;j<7;j++) stroke(&r,108+j*6,399-wave[j],4,wave[j],ink);
@@ -787,7 +787,7 @@ __attribute__((used,noinline)) static u32 system_theme(u32 screen,u32 kind) {
         }
     }
 
-    if((kind==PREF || kind==EDIT || kind==CHARGE) && is_widget(root,0,LABEL_CLASS))
+    if((kind==EDIT || kind==CHARGE) && is_widget(root,0,LABEL_CLASS))
         set_text_color(app_child(root,0),ink);
     if(kind==CALL && is_widget(root,0,OBJ_CLASS)) {
         lv_obj_t *body=app_child(root,0);
@@ -809,5 +809,8 @@ static void system_theme_tail(void) {
         __asm__("push {r4,lr}\n movs r4,%1\n bl system_theme_tail\n .word %c0" \
             :: "i" ((addr | 0x20000001u)), "i" (kind)); \
     }
+/* Settings submenus remain in the test matrix but have no theme stubs. */
+#define STOCK_WINDOW(id,name,addr)
 #include "signal.def"
+#undef STOCK_WINDOW
 #undef SIGNAL_WINDOW

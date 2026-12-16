@@ -89,7 +89,7 @@ def check(stock, pkg):
                 WINS=wins,
             )
     ids = re.findall(
-        r"^SIGNAL_WINDOW\(0x([0-9a-f]+),",
+        r"^(?:SIGNAL|STOCK)_WINDOW\(0x([0-9a-f]+),",
         (ROOT / "fit3/fw/signal.def").read_text(),
         re.M,
     )

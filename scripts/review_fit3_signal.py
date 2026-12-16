@@ -23,6 +23,8 @@ APPS = {28, 34, 74, 29, 77, 43, 140, 78, 71, 8, 54, 144}
 # cannot establish that the rest of the body was drawn. Check disjoint
 # text areas of the service fixtures on the final RGB framebuffer too.
 BODY_REGIONS = {
+    # Stock settings must show both the heading and the first menu row.
+    **{i: [(10, 16, 246, 54), (10, 68, 246, 142)] for i in range(0x37, 0x42)},
     0x0C: [(95, 150, 177, 190), (16, 225, 235, 302),
            (38, 84, 220, 145), (140, 197, 240, 225), (140, 239, 240, 267),
            (140, 281, 240, 309), (15, 334, 241, 382)],
@@ -52,16 +54,21 @@ def review(stock, pkg, src):
     ids = {
         int(i, 16): name
         for i, name in re.findall(
-            r"^SIGNAL_WINDOW\(0x([0-9a-f]+),(\w+),", entries, re.M
+            r"^(?:SIGNAL|STOCK)_WINDOW\(0x([0-9a-f]+),(\w+),", entries, re.M
         )
     }
     assert len(ids) == 35 and not set(ids) & APPS
+    # Check the whole table against the stock package, independently of
+    # which constructors the build script selected for replacement.
+    settings_ids = set(range(0x37, 0x42))
+    assert settings_ids <= ids.keys()
+    patched = (set(ids) - settings_ids) | APPS
     for i in range(166):
         off = TABLE + i * 48
         a, b = (struct.unpack_from("<12I", buf, off) for buf in (orig, new))
         changed = [j for j in range(12) if a[j] != b[j]]
-        assert changed == ([7] if i in ids or i in APPS else []), (i, changed)
-    print("PASS 166 window records, only 47 create callbacks changed")
+        assert changed == ([7] if i in patched else []), (i, changed)
+    print(f"PASS 166 window records, {len(patched)} create callbacks changed, 11 stock settings")
     blank = []
     missing = []
     frames = ["window,theme,samples,distinct,flat_samples"]

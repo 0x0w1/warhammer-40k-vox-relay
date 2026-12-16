@@ -444,6 +444,13 @@ def build(stock, out, tk, windows, bluetooth_patches, allow_ext, analyze, langua
         with open(os.path.join(os.path.dirname(SRC), "signal.def")) as entries:
             extra = []
             for line in entries:
+                native = re.fullmatch(r"STOCK_WINDOW\((0x[0-9a-f]+),(\w+),(0x[0-9a-f]+)\)", line.strip())
+                if native:
+                    win, name, address = native.groups()
+                    offset = bp.at(bp.WINDOW_TABLE + int(win, 16) * 0x30 + 0x1c)
+                    if u32(orig, offset) != int(address, 16):
+                        sys.exit("unexpected stock %s constructor" % name)
+                    continue
                 win, name, address, _ = re.fullmatch(
                     r"SIGNAL_WINDOW\((0x[0-9a-f]+),(\w+),(0x[0-9a-f]+),(\w+)\)", line.strip()
                 ).groups()

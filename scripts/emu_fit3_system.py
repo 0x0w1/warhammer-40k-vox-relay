@@ -17,6 +17,14 @@ def exercise(image, lang, out, win, theme, stock=False):
     s = Screen(str(image), str(image.parent))
     s.seed_txt()
     e = s.e
+    native_settings = 0x37 <= win <= 0x41
+    if native_settings:
+        # Probe only registers the display. AZA3 lv_disp_drv_register
+        # (0x2c289384) leaves its RGB565 backdrop white. Settings roots
+        # are transparent and use white labels. Supply a dark display
+        # underneath both runs, without modifying any window or widget.
+        assert e.read(s.p.disp + 42, 2) == b"\xff\xff"
+        e.write(s.p.disp + 42, bytes(2))
     # Probe registers two full direct-mode buffers with a dummy LCD driver.
     # Optionally reproduce a driver's copy-forward for partial invalidation.
     # Keep the unmodified flush mode as the default for comparison.
@@ -333,6 +341,7 @@ def exercise(image, lang, out, win, theme, stock=False):
 
     pulse_frame = int(os.getenv("PULSE_FRAME", "0"))
     frames = []
+    settings_frames = []
     for frame in range(17 if win in (0x1F, 0x20, 0x91, 0x92, 0x9F) else 12):
         if (
             frame == int(os.getenv("BAT_FRAME", "0"))
@@ -357,6 +366,8 @@ def exercise(image, lang, out, win, theme, stock=False):
             parent = children(e, root)[0]
             e.call(0x2C28E98C, children(e, parent)[1], e.put_cstr("72"))
         s.settle(1)
+        if native_settings:
+            settings_frames.append(bytes(s.fb))
         body = b"".join(s.fb[y * 512 + 32 : y * 512 + 480] for y in range(58, 390))
         frames.append((zlib.crc32(body), body == body[:2] * (len(body) // 2)))
     if not stock:
@@ -414,7 +425,7 @@ def exercise(image, lang, out, win, theme, stock=False):
                 print("PASS OPEN -> detail for the same group", flush=True)
         elif win == 0x18:
             assert any(v.startswith("See you at the station at 8.") for v in content)
-    assert (pixel(17, 5) == ink) != stock, (win, theme, stock, pixel(17, 5))
+    assert (pixel(17, 5) == ink) == (not stock and not native_settings), (win, theme, stock, pixel(17, 5))
     if not stock:
         if win == 0x2D:
             assert (pixel(4, 288) == ink) == (pct > 0) and (pixel(4, 117) == ink) == (
@@ -660,6 +671,7 @@ def exercise(image, lang, out, win, theme, stock=False):
             assert clicks == ["reject",("dismiss",77),(3,0xffffffff)],clicks
         print("PASS call route",clicks,flush=True)
     print("PASS", hex(win), "stock" if stock else theme, flush=True)
+    return settings_frames
 
 
 def main(pkg, out):
@@ -677,11 +689,12 @@ def main(pkg, out):
         )
         image.write_bytes(package.raw(fwd.MAIN))
         entries = Path(__file__).resolve().parents[1] / "fit3/fw/signal.def"
-        ids = re.findall(r"^SIGNAL_WINDOW\(0x([0-9a-f]+),", entries.read_text(), re.M)
+        ids = re.findall(r"^(?:SIGNAL|STOCK)_WINDOW\(0x([0-9a-f]+),", entries.read_text(), re.M)
         for w in os.getenv("WINS", " ".join(ids)).split():
             assert w in ids
+            reference = None
             for label in os.getenv("THEMES", "0 stock").split():
-                exercise(
+                frames = exercise(
                     image,
                     lang,
                     out,
@@ -689,6 +702,12 @@ def main(pkg, out):
                     0 if label == "stock" else int(label),
                     label == "stock",
                 )
+                # Compare the entire framebuffer, including edge decorations,
+                # across all themes and stock, starting at the first refresh.
+                if frames:
+                    if reference is None:
+                        reference = frames
+                    assert frames == reference, (w, label, "settings overlay")
 
 
 if __name__ == "__main__":

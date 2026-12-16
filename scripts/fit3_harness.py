@@ -39,7 +39,7 @@ def version(root=ROOT):
 
 def ids():
     return re.findall(
-        r"^SIGNAL_WINDOW\(0x([0-9a-f]+),",
+        r"^(?:SIGNAL|STOCK)_WINDOW\(0x([0-9a-f]+),",
         (ROOT / "fit3/fw/signal.def").read_text(),
         re.M,
     )
