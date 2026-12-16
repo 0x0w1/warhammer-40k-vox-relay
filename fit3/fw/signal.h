@@ -353,6 +353,9 @@ static void signal_draw(lv_event_t *e) {
     r.x=bounds[0]; r.y=bounds[1];
     F(0x2c27fc10,void,(void *))(r.rect);
     u32 data=(u32)lv_event_get_user_data(e), kind=data>>24;
+    /* Timer reuses its root. The editor rails must leave with the wheels,
+       or DRAW_POST crosses the picker captions after cancel. */
+    if(o==REC_SCREEN(0x1d) && !is_widget(o,0,LABEL_CLASS)) return;
     u16 ink=data, dim=kind==WARNING?0x21ca:shade(ink,100);
     /* Keep the centre and all touch controls clear, even for PIN and calls. */
     for(int i=0;i<2;i++) {

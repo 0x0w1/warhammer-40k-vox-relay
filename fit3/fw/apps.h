@@ -71,7 +71,7 @@ static lv_obj_t *watch_start(lv_obj_t *r) {
     return 0;
 }
 static void utility_tap(AppSkin *,u32);
-static void skin_page(AppSkin *,u8 *);
+static void app_refresh(lv_timer_t *);
 static void app_tap(lv_event_t *e) {
     AppSkin *a=lv_event_get_user_data(e);
     u32 key=(u32)USER_DATA(lv_event_get_target(e));
@@ -106,6 +106,12 @@ static void app_tap(lv_event_t *e) {
     case APP_TIMER:
         if(key==10 && !*(volatile u32 *)0x201151dc) return;
         target=NODE(p,key==10?112:key==PRIMARY?136:132);
+        /* Picker keys encode a live AZA3 list and child index. Never keep
+           native pointers across list replacements. */
+        if(key>=256) {
+            lv_obj_t *list=app_child(a->root,(key>>8)-1);
+            target=(key&255)?app_child(list,key&255):list;
+        }
         event=EV_CLICKED; break;
     case APP_STOPWATCH:
         /* No stock start yet (it is being rebuilt): use the original page. */
@@ -130,7 +136,7 @@ static void app_tap(lv_event_t *e) {
     send_tap(target,event);
     if (!alive) return;
     a->alive=0;
-    if (a->changed && !a->original && (p=model(a))) skin_page(a,p);
+    if (a->changed) app_refresh(a->timer);
 }
 static void action(AppSkin *a,lv_obj_t *o,u32 key) {
     USER_DATA(o)=(void *)key;
@@ -176,49 +182,38 @@ static char *duration(char *b,u32 seconds) {
     if (seconds>=3600) b=put(put2(b,seconds/3600),":");
     return put2(put(put2(b,seconds/60%60),":"),seconds%60);
 }
-static void app_button(lv_obj_t *o, AppSkin *a) {
-    set_radius(o, 6); set_border_width(o, 1); set_border_color(o,a->dim);
-    set_bg_color(o,a->dark); set_bg_opa(o,255);
-}
+/* AZA3's image sizes and fonts differ on the watch. Leave its lists
+ * intact behind an opaque, independently scrollable picker. */
 static void presets(AppSkin *a) {
-    lv_obj_t *r=a->root;
-    if (!is_widget(r,1,OBJ_CLASS)) return;
-    lv_obj_t *list=app_child(r,1);
-    /* Once a timer was used AZA3 puts a list of up to five recents before the
-       presets. Taking it for the presets drew our grid over the stock page.
-       Append its cards to the preset grid instead (scroll down past twelve). */
-    if (is_widget(r,2,OBJ_CLASS)) {
-        lv_obj_t *recents=list;
-        list=app_child(r,2);
-        show(recents,0);
-        while (app_count(recents)>1) /* lv_obj_set_parent; child 0 is the heading */
-            F(0x2c27b238,void,(lv_obj_t *,lv_obj_t *))(app_child(recents,1),list);
-    }
-    u32 n=app_count(list);
-    /* AZA3 may fill the list after the skin is built. app_refresh calls this
-       again; done while the last entry keeps our style y (layout lags coords). */
-    if (!is_widget(list,0,LABEL_CLASS) ||
-        SIGNAL_PROP(app_child(list,n-1),8)==54*(n/2)-30) return;
-    app_align(list,0,44);
-    lv_obj_set_size(list,256,354);
-    set_text_color(app_child(list,0),a->ink);
-    for (u32 i=1;i<n;i++) {
-        lv_obj_t *item=app_child(list,i);
-        app_align(item,8+122*((i-1)%2),24+54*((i-1)/2));
-        F(0x2c27d4ba,void,(lv_obj_t *,i32,u32))(item,0,0); /* min height: 60 on a recent */
-        lv_obj_set_size(item,114,48);
-        /* A preset is AZA3's 120 px round button picture: draw only our cell. */
-        F(0x2c27d600,void,(lv_obj_t *,i32,u32))(item,0,0);
-        app_button(item,a);
-        lv_obj_t *label; /* number and unit, or a recent's HH:MM:SS */
-        for (int j=0;(label=app_child(item,j));j++) {
-            if (i<13) app_align(label,0,j?24:4); /* AZA3 centres a recent's */
-            lv_obj_set_width(label,112);
-            set_text_align(label,ALIGN_CENTER);
-            set_text_color(label,j?a->ink:WHITE_INK);
+    /* page_state packs the two list sizes in low/high bytes. AZA3
+       puts recents before presets when both lists are present. */
+    int last=a->state>=256?2:1;
+    lv_obj_t *header=a->header;
+    a->header=box(a,0,44,256,358,PAPER);
+    lv_obj_add_flag(a->header,FL_SCROLLABLE|FL_CLICKABLE);
+    int y=0;
+    for(int k=last;k;k--) {
+        lv_obj_t *list=app_child(a->root,k);
+        int n=app_count(list);
+        label(a,8,y+14,114,FONT_INFO,a->ink,ALIGN_CENTER,k==last?"PRESETS":"RECENT");
+        if(k==last) {
+            action(a,box(a,130,0,114,28,a->dim),256);
+            label(a,130,14,114,FONT_TITLE,WHITE_INK,ALIGN_CENTER,"SET TIME");
         }
+        y+=30;
+        for(int i=1;i<n;i++) {
+            lv_obj_t *src=app_child(list,i);
+            char b[16];
+            const char *t=b;
+            if(k==last) duration(b,(u32)USER_DATA(src));
+            else t=F(0x2c28df00,const char *,(lv_obj_t *))(app_child(src,0));
+            lv_obj_t *o=mk_box(a->header,i%2?8:130,y+54*((i-1)/2),114,48,6,a->dark);
+            action(a,o,((k+1)<<8)|i);
+            passive(mk_text(o,1,15,112,&a->fonts[FONT_TITLE].f,WHITE_INK,ALIGN_CENTER,t));
+        }
+        y+=54*(n/2);
     }
-    lv_obj_add_flag(list,FL_SCROLLABLE); /* moves only past twelve entries */
+    a->header=header;
 }
 static void skin_find(AppSkin *a,u8 *p) {
     int ringing=p[13]==1;
@@ -309,8 +304,6 @@ static void wheel_changed(lv_event_t *e) {
 }
 static void timer_editor(AppSkin *a,lv_obj_t *r) {
     if(!is_widget(r,9,OBJ_CLASS)) return; /* with the three wheels and units: AZA3's editor */
-    for(int j=1;j<=3;j++)
-        if(!is_widget(r,j,0x2c388b1c) || !is_widget(r,j+3,LABEL_CLASS)) return;
     lv_obj_t *title=app_child(r,0);
     lv_label_set_text(title,"SET TIMER");
     set_text_font(title,&a->fonts[FONT_MENU].f);
@@ -318,6 +311,7 @@ static void timer_editor(AppSkin *a,lv_obj_t *r) {
     for(int j=0;j<3;j++) {
         int x=26+71*j;
         lv_obj_t *wheel=app_child(r,j+1), *unit=app_child(r,j+4);
+        if(widget_class(wheel)!=0x2c388b1c || widget_class(unit)!=LABEL_CLASS) return;
         lv_label_set_text(unit,j==0?"HRS":j==1?"MIN":"SEC");
         app_align(unit,x,98); lv_obj_set_width(unit,62); set_text_align(unit,ALIGN_CENTER);
         set_text_font(unit,&a->fonts[FONT_INFO].f); set_text_color(unit,a->ink);
@@ -327,6 +321,11 @@ static void timer_editor(AppSkin *a,lv_obj_t *r) {
         F(0x2c27d6d8,void,(lv_obj_t *,int,u32))(wheel,32,0);
         F(0x2c27d69a,void,(lv_obj_t *,u16,u32))(wheel,WHITE_INK,0x40000);
         F(0x2c27d6c4,void,(lv_obj_t *,const void *,u32))(wheel,&a->fonts[FONT_FRACTION].f,0x40000);
+        /* LV_PART_SELECTED belongs to the native roller, so the highlight
+           follows the selection without creating another touch target. */
+        F(0x2c27d53c,void,(lv_obj_t *,u16,u32))(wheel,0x10e5,0x40000);
+        F(0x2c27d55c,void,(lv_obj_t *,u32,u32))(wheel,255,0x40000);
+        F(0x2c27d6f6,void,(lv_obj_t *,i32,u32))(wheel,8,0x40000);
         app_align(wheel,x,119); lv_obj_set_size(wheel,62,156);
     }
     show(app_child(r,7),0); show(app_child(r,8),0);
@@ -536,11 +535,14 @@ static u32 page_state(AppSkin *a,u8 *p) {
     case APP_CALENDAR: return a->time[1];
     case APP_CAMERA: return *(volatile u8 *)0x200fadc4 | (*(volatile u8 *)0x200fadc5<<8);
     case APP_ALARM: case APP_SETTINGS: case APP_CALC: return 0;
-    case APP_TIMER: return p[576]+256*WORD(p,564);
+    case APP_TIMER:
+        if(is_widget(a->root,1,OBJ_CLASS))
+            return app_count(app_child(a->root,1)) + (is_widget(a->root,2,OBJ_CLASS)?256*app_count(app_child(a->root,2)):0);
+        return p[576]+256*WORD(p,564);
     default: return STOP_DATA[8]+256*STOP_DATA[248]+65536*(WORD(STOP_DATA,0)>=3600000);
     }
 }
-static void skin_page(AppSkin *a,u8 *p) {
+__attribute__((noinline)) static void skin_page(AppSkin *a,u8 *p) {
     static const char *const names[]={"MEDIA","FIND PHONE","WEATHER","TIMER","STOPWATCH",
         "WORLD CLOCK","CALCULATOR","CALENDAR","CAMERA","HEALTH","SETTINGS","ALARM"};
     lv_obj_t *r=a->root;
@@ -568,10 +570,10 @@ static void skin_page(AppSkin *a,u8 *p) {
     lv_obj_scroll_to_y(r,0,0);
     /* Camera availability, permission prompts and the countdown own their
        own native screen. Only cover the ready shutter controls. */
+    int timer_picker=a->app==APP_TIMER && !is_widget(r,2,ARC_CLASS);
     if ((a->app==APP_CAMERA && *(volatile u8*)0x200fadc4!=1) ||
         (a->app==APP_MEDIA && p[656]) ||
-        (a->app==APP_TIMER && !is_widget(r,2,ARC_CLASS) &&
-         !(is_widget(r,1,OBJ_CLASS) && is_widget(app_child(r,1),0,LABEL_CLASS)))) {
+        (timer_picker && !is_widget(r,1,OBJ_CLASS))) {
         /* The timer editor keeps its pinned root: timer_editor placed it.
            Native volume, camera and other secondary pages own the screen. */
         if(a->app==APP_TIMER) {
@@ -582,16 +584,15 @@ static void skin_page(AppSkin *a,u8 *p) {
     bare:
         a->header=a->clock=0; a->building=0; return;
     }
-    int picker=(a->app==APP_TIMER && !is_widget(r,2,ARC_CLASS)) ||
+    int picker=timer_picker ||
                (a->app==APP_STOPWATCH && STOP_DATA[8]==0);
-    /* Do not read the 29 KB dial atlas while opening the timer picker. */
+    /* Load dial art only after AZA3 has released the picker. */
     if (a->app==APP_TIMER && !picker && !font_load(&a->fonts[FONT_ART],FONT_ART)) goto bare;
     /* After a reset AZA3 may rebuild its start control a pass later. Keep the
        READY skin over it meanwhile instead of showing the stock page. */
     /* AZA3 Settings has 14 px of top padding. Preserve it for native mode. */
-    a->header=mk_box(r,0,a->app==APP_SETTINGS?-14:0,256,picker&&a->app==APP_TIMER?42:402,0,PAPER);
+    a->header=mk_box(r,0,a->app==APP_SETTINGS?-14:0,256,402,0,PAPER);
     USER_DATA(a->header)=a;
-    lv_obj_clear_flag(a->header,FL_SCROLLABLE);
     if(a->app==APP_STOPWATCH && a->history) {
         u32 count=STOP_DATA[248];
         if(!picker && count && count<=59) {
@@ -643,10 +644,6 @@ static void app_refresh(lv_timer_t *timer) {
         if (a->app==APP_MEDIA) media_values(a,p);
         if (a->app==APP_TIMER && a->value[0]) timer_values(a,p);
     }
-    /* On the first entry AZA3 fills or lays out its preset list after the
-       skin is built, inside the list (no root child event). Reapply the grid
-       on the next pass; presets() is a no-op on other timer pages. */
-    if (a->app==APP_TIMER) presets(a);
     if (a->app==APP_CALENDAR) calendar_tick(a);
     if (a->app==APP_CALC) calc_update(a);
     if (a->app==APP_STOPWATCH && a->value[0]) watch_values(a);

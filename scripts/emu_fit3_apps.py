@@ -85,7 +85,8 @@ def exercise(image, lang, out, win, theme, stock=False):
     e.hook(0x2c0e6ef4,lambda em: int(active))
     def read_timer(em):
         record=bytearray(48)
-        struct.pack_into("<4IB",record,0,1,600,0,276,1)
+        # Return the duration just started, including non-ten-minute recents.
+        struct.pack_into("<4IB",record,0,1,e.u32(0x201151e8) or 600,0,276,1)
         e.write(em.arg(0),bytes(record))
         return 1
     e.hook(0x2c0ff506,read_timer)
@@ -123,6 +124,29 @@ def exercise(image, lang, out, win, theme, stock=False):
         return {e.cstr(e.call(A["label_get_text"],x)).encode("latin1").decode("utf-8","replace")
                 for x in children(e,overlay) if e.u32(x)==A["label_class"]}
 
+    def picker():
+        overlay = children(e, root)[-1]
+        assert struct.unpack("<4i", e.read(overlay+20,16)) == (0,0,255,401)
+        grid = children(e,overlay)[-1]
+        assert e.u32(grid+36) & 0x12 == 0x12
+        return grid
+
+    def cards():
+        return [o for o in children(e,picker()) if e.u32(o)==0x2c32ae74 and e.u32(o+16)>256]
+
+    def start_timer(obj, duration, seconds):
+        assert e.u32(obj+36)&2
+        e.call(A["event_send"], obj, 4, 0, max_insns=30000000)
+        # Check before even one lv_timer_handler pass can repair a stock flash.
+        assert {"REMAINING",duration,"/ "+duration,"CANCEL","PAUSE"} <= labels(), labels()
+        assert e.u32(0x201151e8)==seconds
+        for frame in range(12):
+            s.settle(1)
+            if not frame:
+                first_frame = bytes(s.fb)
+                assert struct.pack("<H", INK[theme])*200 in first_frame[:256*44*2]
+            assert bytes(s.fb)==first_frame, (theme,duration,frame,"start changed")
+
     def check_header(stage):
         e.call(0x2c2782a8,root)
         s.tick += 35
@@ -140,11 +164,11 @@ def exercise(image, lang, out, win, theme, stock=False):
         if win == 77 and stage in ("first","open","reset"):
             assert {"READY","00:00",".00","START"} <= labels(),labels()
         if win == 29 and stage in ("first","open","reset"):
-            presets = children(e, children(e, root)[1])[1:]
+            presets = cards()
             assert len(presets) == 12
             for index, preset in enumerate(presets):
                 x, y, right, bottom = struct.unpack("<4i", e.read(preset + 20, 16))
-                assert (x, y, right-x+1, bottom-y+1) == (8+122*(index%2), 68+54*(index//2), 114, 48)
+                assert (x, y, right-x+1, bottom-y+1) == (8+122*(index%2), 74+54*(index//2), 114, 48)
                 assert bottom < 402
             assert 0xf81f not in struct.unpack("<%dH" % (len(s.fb)//2), s.fb), (theme, stage, "stock button picture shows")
         if stage=="active":
@@ -183,8 +207,7 @@ def exercise(image, lang, out, win, theme, stock=False):
                 assert first==bytes(s.fb),(win,theme,attempt,"unstable first frame")
                 if win==29 and attempt==0:
                     # On a first entry AZA3 can fill or lay out its preset list
-                    # after the skin: put the items back where AZA3 places them
-                    # (no root child event follows) and expect the grid back.
+                    # after the skin. Reposition native items under the grid.
                     items = children(e, children(e, root)[1])[1:]
                     for index, item in enumerate(items):
                         e.call(A["set_pos"], item, 8+122*(index%2), 30+68*(index//2))
@@ -192,21 +215,24 @@ def exercise(image, lang, out, win, theme, stock=False):
                     s.tick += 600
                     s.settle(4)
                     check_header("open")
+                    assert bytes(s.fb)==first, "native relayout leaked into picker"
                     # Timers the user added extend the stock list. Every preset
                     # keeps the grid and the list scrolls past twelve.
                     plist = children(e, root)[1]
                     added = []
                     for text in ("45", "2"):
                         item = e.call(A["img_create"], plist)
+                        e.w32(item+16,int(text)*60)
                         for line in (text, "mins"):
                             e.call(A["label_set_text"], e.call(A["label_create"], item), e.put_cstr(line))
                         added.append(item)
                     s.settle(4)
                     e.call(A["update_layout"], root, max_insns=30000000)
-                    for index, item in enumerate(added, 12):
+                    assert len(cards()) == 14
+                    for index, item in enumerate(cards()[12:], 12):
                         x, y, right, bottom = struct.unpack("<4i", e.read(item + 20, 16))
                         assert (x, right-x+1, bottom-y+1) == (8+122*(index%2), 114, 48), (index, x, y, right, bottom)
-                    assert e.u32(plist + 36) & 0x10, "a long preset list must scroll"
+                    assert e.u32(picker() + 36) & 0x10, "a long preset list must scroll"
                     for item in added:
                         e.call(0x2c27b164, item)
                     s.settle(4)
@@ -222,29 +248,27 @@ def exercise(image, lang, out, win, theme, stock=False):
                         root=open_app()
                         s.show(root)
                         s.png(str(out / f"{win}-{theme}-recents{len(used)}.png"),1)
-                        # Only the next row's top edge (y 392) may show below.
-                        assert bytes(s.fb)[:2*256*392]==first[:2*256*392],(theme,used,"recents overlap the presets")
+                        assert bytes(s.fb)==first,(theme,used,"recents overlap the presets")
                         old, plist = children(e, root)[1:3]
-                        assert e.u32(old + 36) & 1 and len(children(e, old)) == 1
-                        items = children(e, plist)[1:]
-                        assert len(items) == 12 + len(used) and e.u32(plist + 36) & 0x10
+                        assert len(children(e, old)) == 1+len(used) and len(children(e,plist))==13
+                        items = cards()
+                        assert len(items) == 12 + len(used)
                         for index, item in enumerate(items):
                             x, y, right, bottom = struct.unpack("<4i", e.read(item + 20, 16))
-                            assert (x, y, right-x+1, bottom-y+1) == (8+122*(index%2), 68+54*(index//2), 114, 48), (used, index, x, y, right, bottom)
+                            top = 74+54*(index//2)+(30 if index>=12 else 0)
+                            assert (x,y,right-x+1,bottom-y+1)==(8+122*(index%2),top,114,48)
                         for item, seconds in zip(items[12:], used):
                             text = children(e, item)
                             assert len(text) == 1
                             assert e.cstr(e.call(A["label_get_text"],text[0])) == "%02d:%02d:%02d" % (seconds//3600, seconds//60%60, seconds%60)
                             box, line = (struct.unpack("<4i", e.read(o + 20, 16)) for o in (item, text[0]))
                             assert box[0] < line[0] and line[2] < box[2] and box[1] < line[1] and line[3] < box[3], (box, line)
-                    e.call(0x2c27be64, plist, 400, 0)
+                    e.call(0x2c27be64, picker(), 400, 0)
                     s.settle(2)
                     s.png(str(out / f"{win}-{theme}-recents-scrolled.png"),1)
                     assert bytes(s.fb) != first, "recents must be reachable by scrolling"
                     # A recent starts its own duration through the stock callback.
-                    e.call(A["event_send"],items[13],7,0,max_insns=30000000)
-                    s.settle(4)
-                    assert e.u32(0x201151e8)==1500 and "PAUSE" in labels(),labels()
+                    start_timer(items[13],"25:00",1500)
                     recents.clear()
                     e.call(0x2c27b164,root,max_insns=30000000)
                     e.w32(0x200fb4e4 + win*48 + 16,0)
@@ -252,11 +276,10 @@ def exercise(image, lang, out, win, theme, stock=False):
                     s.show(root)
                     check_header("open")
                     first = bytes(s.fb)
-                    # The top native control opens the three-wheel editor.
+                    # SET TIME forwards to the native three-wheel editor.
                     # Window 0x1e is the separate preset manager.
-                    edit=children(e,root)[0]
-                    for event in (4,7):
-                        e.call(A["event_send"],edit,event,0,max_insns=30000000)
+                    edit=children(e,picker())[1]
+                    e.call(A["event_send"],edit,4,0,max_insns=30000000)
                     s.settle()
                     widgets=children(e,root)
                     assert all(e.u32(w)==0x2c388b1c for w in widgets[1:4])
@@ -270,16 +293,22 @@ def exercise(image, lang, out, win, theme, stock=False):
                         e.call(A["event_send"],widgets[2],28,0,max_insns=30000000)
                         for _ in range(12):
                             s.settle(1)
+                            # The selected row must stay visible on all three wheels.
+                            for x in (32, 103, 174):
+                                assert struct.unpack_from("<H",s.fb,2*(180*256+x))[0]==0x10e5
                             # Both bars must survive a wheel-only update.
                             assert struct.unpack_from("<H",s.fb,2*(54*256+22))[0]==INK[theme]
                             assert struct.unpack_from("<H",s.fb,2*(352*256+44))[0]==INK[theme]
                         assert saved[-1]==seconds,saved
                     s.png(str(out / f"{win}-{theme}-editor.png"),1)
-                    e.call(A["event_send"],widgets[9],4,0,max_insns=30000000)
+                    start_timer(widgets[9],"10:00",600)
                     s.settle(4)
-                    assert {"REMAINING","10:00","/ 10:00","CANCEL","PAUSE"} <= labels(),labels()
-                    assert e.u32(0x201151e8)==600
                     s.png(str(out / f"{win}-{theme}-started.png"),1)
+                    assert struct.unpack_from("<H",s.fb,2*(54*256+22))[0]!=INK[theme], "editor rails on countdown"
+                    cancel=next(o for o in children(e,children(e,root)[-1]) if e.u32(o+16)==2)
+                    e.call(A["event_send"],cancel,4,0,max_insns=30000000)
+                    s.settle(1)
+                    assert bytes(s.fb)==first, (theme,"editor or countdown leaked into picker")
                     print("PASS timer editor, 300/600 seconds, start",theme,flush=True)
         else:
             s.show(root)
@@ -308,8 +337,8 @@ def exercise(image, lang, out, win, theme, stock=False):
             s.tick+=60000
             s.settle(4)
         if win in (29, 77):
-            nodes = children(e, root)
-            button = children(e, nodes[1])[7] if win == 29 else nodes[2]
+            if win == 29:
+                start_timer(cards()[6],"10:00",600)
             if win == 77:
                 overlay = children(e,root)[-1]
                 start = next(x for x in children(e,overlay) if e.u32(x+16)==10 and e.u32(x+36)&2)
@@ -320,8 +349,6 @@ def exercise(image, lang, out, win, theme, stock=False):
                 e.call(A["update_layout"],root,max_insns=30000000)
                 assert struct.unpack("<4i",e.read(children(e,root)[-1]+20,16)) == (0,0,255,401)
                 s.settle(4)
-            for event in ([4, 7] if win == 29 else []):
-                e.call(A["event_send"], button, event, 0, max_insns=30000000)
             s.settle()
             assert e.u32(children(e, root)[2]) == (0x2c388d08 if win == 29 else 0x2c32ae74)
             assert len(children(e, root)) > 5
@@ -432,11 +459,7 @@ def exercise(image, lang, out, win, theme, stock=False):
                 assert e.u32(overlay+36)&1
                 print("PASS lap history, back and native history")
             else:
-                button=children(e,children(e,root)[1])[7]
-                for event in (4,7):
-                    e.call(A["event_send"],button,event,0,max_insns=30000000)
-                s.settle()
-                assert "PAUSE" in labels(),labels()
+                start_timer(cards()[6],"10:00",600)
     else:
         for obj in children(e, root):
             labels = [e.cstr(e.call(A["label_get_text"], c)) for c in children(e, obj)
